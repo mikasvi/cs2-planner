@@ -1,0 +1,1048 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { MapCanvas } from './components/MapCanvas';
+import { Timeline } from './components/Timeline';
+import { MAPS } from './maps';
+import { MOVE_MODES, UTILITIES, WEAPONS, routeEndTime, utilityEvents } from './sim';
+import {
+  deleteProject,
+  exportProject,
+  importProjectFile,
+  listProjects,
+  loadProject,
+  normalizeProject,
+  saveProject,
+} from './storage';
+import { Mode, MoveModeId, Player, Team, UtilityThrow, UtilityType, WeaponId } from './types';
+import { buildWallMask, contactIntervals, contactsAt, hasLineOfSight } from './vision';
+import { THROW_POWERS, ThrowPower, maxThrowRangePx, simulateBounce, solveBounceToTarget } from './bounce';
+import { DemoRound, demoStateAt, demoTrailAt, parseDemoFile } from './demo';
+import {
+  NavGrid,
+  buildDistanceField,
+  buildNavGrid,
+  cellCenter,
+  findRoute,
+  pathToCell,
+  stringPull,
+} from './pathfind';
+import { NavGraph, areaAt, buildNavGraph, navDistanceField, navPathPoints } from './nav';
+
+type ThrowMethod = 'autoRunThrow' | 'manual';
+
+/** CS2-kierroksen pituus sekunteina; aikajanan vähimmäiskesto. */
+const ROUND_TIME = 115;
+
+let idCounter = 0;
+function newId(): string {
+  return `p${Date.now().toString(36)}_${idCounter++}`;
+}
+
+export default function App() {
+  const [mapId, setMapId] = useState(MAPS[0].id);
+  const [players, setPlayers] = useState<Player[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [mode, setMode] = useState<Mode>({ kind: 'select' });
+  const [time, setTime] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [rate, setRate] = useState(1);
+  const [projectName, setProjectName] = useState('uusi-taktiikka');
+  const [showSoundRadius, setShowSoundRadius] = useState(true);
+  const [showVision, setShowVision] = useState(true);
+  const [selectedWpIndex, setSelectedWpIndex] = useState<number | null>(null);
+  const [bounceMode, setBounceMode] = useState(false);
+  const [bouncePower, setBouncePower] = useState<ThrowPower>('full');
+  const [throwMethod, setThrowMethod] = useState<ThrowMethod>('autoRunThrow');
+  const [mapVision, setMapVision] = useState<{
+    image: HTMLImageElement;
+    mask: Uint8Array;
+  } | null>(null);
+  const [navGraph, setNavGraph] = useState<NavGraph | null>(null);
+  const [savedNames, setSavedNames] = useState<string[]>(() => listProjects());
+  const [loadName, setLoadName] = useState('');
+  const importRef = useRef<HTMLInputElement>(null);
+  const demoRef = useRef<HTMLInputElement>(null);
+  const [demo, setDemo] = useState<DemoRound | null>(null);
+  const [showDemo, setShowDemo] = useState(true);
+
+  const map = MAPS.find(m => m.id === mapId) ?? MAPS[0];
+  const selected = players.find(p => p.id === selectedId) ?? null;
+
+  // tutkakuva + siitä johdettu näkyvyysmaski
+  useEffect(() => {
+    setMapVision(null);
+    const img = new Image();
+    img.src = map.image;
+    img.onload = () =>
+      setMapVision({ image: img, mask: buildWallMask(img, map.width, map.height) });
+    return () => {
+      img.onload = null;
+    };
+  }, [map]);
+
+  // navigointiverkko (jos kartalle on tuotu; ks. tools/nav2json.py)
+  useEffect(() => {
+    let cancelled = false;
+    setNavGraph(null);
+    fetch(`/navs/${map.id}.json`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(json => {
+        if (!cancelled && json) setNavGraph(buildNavGraph(json, map));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [map]);
+
+  /** Heiton lähtöpiste: rivin klikkauksella valittu tai oletuksena viimeinen. */
+  const effectiveWpIndex = selected
+    ? selectedWpIndex !== null && selectedWpIndex < selected.waypoints.length
+      ? selectedWpIndex
+      : selected.waypoints.length - 1
+    : null;
+
+  const duration = useMemo(() => {
+    let end = ROUND_TIME;
+    for (const p of players) {
+      end = Math.max(end, routeEndTime(p, map.unitsPerPixel));
+      for (const ev of utilityEvents(p, map.unitsPerPixel)) {
+        end = Math.max(end, ev.endTime);
+      }
+    }
+    if (demo && demo.mapId === mapId) end = Math.max(end, demo.duration);
+    return end;
+  }, [players, map, demo, mapId]);
+
+  /** Demopelaajat nykyhetkellä (piirretään kartalle, jos demo koskee tätä karttaa). */
+  const demoPlayers = useMemo(() => {
+    if (!showDemo || !demo || demo.mapId !== mapId) return [];
+    return demo.tracks
+      .map(tr => {
+        const pos = demoStateAt(tr, time);
+        return pos
+          ? { team: tr.team, name: tr.name, x: pos.x, y: pos.y, trail: demoTrailAt(tr, time, 1.5) }
+          : null;
+      })
+      .filter((d): d is NonNullable<typeof d> => d !== null);
+  }, [demo, mapId, time, showDemo]);
+
+  /** Näköyhteydet nykyhetkellä (piirretään kartalle). */
+  const contacts = useMemo(() => {
+    if (!showVision || !mapVision) return [];
+    return contactsAt(players, time, map, mapVision.mask);
+  }, [players, time, map, mapVision, showVision]);
+
+  /** Kohtaamisvälit koko kierrokselle (aikajana + lista). */
+  const contactIvs = useMemo(() => {
+    if (!showVision || !mapVision) return [];
+    return contactIntervals(players, map, mapVision.mask, duration);
+  }, [players, map, mapVision, duration, showVision]);
+
+  /** Navigointiruudukko reittihaulle (rakennetaan kerran per kartta). */
+  const navGrid = useMemo<NavGrid | null>(() => {
+    if (!mapVision) return null;
+    // pysy noin pelaajan levyisen marginaalin päässä seinistä
+    const clearancePx = Math.round(36 / map.unitsPerPixel);
+    return buildNavGrid(mapVision.mask, map.width, map.height, 4, clearancePx);
+  }, [mapVision, map]);
+
+  // toistosilmukka
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = ((now - last) / 1000) * rate;
+      last = now;
+      setTime(t => Math.min(duration, t + dt));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, rate, duration]);
+
+  useEffect(() => {
+    if (playing && time >= duration) setPlaying(false);
+  }, [playing, time, duration]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMode({ kind: 'select' });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  function nextName(team: Team): string {
+    const count = players.filter(p => p.team === team).length + 1;
+    return `${team}${count}`;
+  }
+
+  /** Rakentaa heiton lähtöpisteestä `from` kohteeseen (x,y); kimmoheitossa simuloi radan. */
+  function makeUtility(
+    from: { x: number; y: number },
+    type: UtilityType,
+    bounce: boolean,
+    x: number,
+    y: number,
+  ): UtilityThrow | null {
+    if (bounce && mapVision) {
+      // kimmoheitto: klikkaus antaa tähtäyssuunnan, rata simuloidaan maskista
+      const dx = x - from.x;
+      const dy = y - from.y;
+      if (Math.hypot(dx, dy) < 1) return null; // liian lähellä lähtöä
+      const res = simulateBounce(
+        mapVision.mask, map.width, map.height,
+        from.x, from.y, dx, dy,
+        type, map.unitsPerPixel, THROW_POWERS[bouncePower].mult,
+      );
+      return {
+        type,
+        x: res.landing.x,
+        y: res.landing.y,
+        bounce: { path: res.path, flightTime: res.flightTime },
+      };
+    }
+    return { type, x, y };
+  }
+
+  /**
+   * Laskee reitin valitun pelaajan viimeisestä pisteestä kohtaan (x,y) ja lisää
+   * pisteet. Käyttää nav-verkkoa jos kartalle on sellainen (laatikot ja portaat
+   * huomioidaan); muuten pikselimaskia.
+   */
+  function autoRouteTo(x: number, y: number): boolean {
+    if (!selected || !navGrid || !mapVision) return false;
+    const from = selected.waypoints[selected.waypoints.length - 1];
+
+    let route: { x: number; y: number }[] | null = null;
+    if (navGraph) {
+      const s = areaAt(navGraph, from.x, from.y);
+      const g = areaAt(navGraph, x, y);
+      if (s !== null && g !== null) {
+        const field = navDistanceField(navGraph, s);
+        if (isFinite(field.dist[g])) {
+          const raw = navPathPoints(navGraph, field, g);
+          // tarkka lähtö ja klikkauspiste päihin, yksinkertaistus nav-maskia vasten
+          const full = [{ x: from.x, y: from.y }, ...raw.slice(1), { x, y }];
+          route = stringPull(navGraph.walkMask, navGraph.width, navGraph.height, full).slice(1);
+        }
+      }
+    }
+    if (!route) {
+      route = findRoute(navGrid, mapVision.mask, map.width, map.height, from.x, from.y, x, y);
+    }
+    if (!route || route.length === 0) return false;
+    const added = route.map(pt => ({ x: pt.x, y: pt.y, wait: 0, move: 'run' as const }));
+    setPlayers(ps =>
+      ps.map(p => (p.id === selectedId ? { ...p, waypoints: [...p.waypoints, ...added] } : p)),
+    );
+    return true;
+  }
+
+  /**
+   * "Nopein reitti + heitto": etsii koko kartalta aikaisimman pisteen, josta
+   * heitto (suora tai kimmo) yltää kohteeseen. Kandidaatit käydään läpi
+   * todellisen juoksumatkan mukaisessa järjestyksessä (Dijkstra-etäisyyskenttä),
+   * joten myös suoralta reitiltä poikkeava sivuaskel löytyy, jos heitto
+   * onnistuu sieltä aikaisemmin.
+   */
+  function autoRunAndThrow(tx: number, ty: number, type: UtilityType): boolean {
+    if (!selected || !navGrid || !mapVision) return false;
+    const mask = mapVision.mask;
+    const w = map.width;
+    const h = map.height;
+    const upp = map.unitsPerPixel;
+    const range = maxThrowRangePx(upp);
+    const loosePx = 180 / upp; // kimmoratkaisijan enimmäistoleranssi (viimeinen oljenkorsi)
+    const tightPx = 50 / upp; // "osuu kohteeseen" -raja kimmoheitolle
+    const winMarginPx = 60 / upp; // paljonko kimmon pitää voittaa suoraa juoksussa
+
+    const commit = (added: { x: number; y: number }[], utility: UtilityThrow) => {
+      const addedWps = added.map(pt => ({ x: pt.x, y: pt.y, wait: 0, move: 'run' as const }));
+      setPlayers(ps =>
+        ps.map(p => {
+          if (p.id !== selectedId) return p;
+          const wps = [...p.waypoints, ...addedWps];
+          wps[wps.length - 1] = { ...wps[wps.length - 1], utility };
+          return { ...p, waypoints: wps };
+        }),
+      );
+    };
+    const bounceUtil = (sol: NonNullable<ReturnType<typeof solveBounceToTarget>>): UtilityThrow => ({
+      type,
+      x: sol.landing.x,
+      y: sol.landing.y,
+      bounce: { path: sol.path, flightTime: sol.flightTime },
+    });
+
+    const last = selected.waypoints[selected.waypoints.length - 1];
+
+    // 0) suora heitto nykypaikalta osuu tarkasti kohteeseen
+    if (Math.hypot(last.x - tx, last.y - ty) <= range && hasLineOfSight(mask, w, h, last.x, last.y, tx, ty, [])) {
+      commit([], { type, x: tx, y: ty });
+      return true;
+    }
+
+    // juoksumatkakenttä: nav-verkko jos saatavilla, muuten pikseliruudukko
+    interface Cand {
+      idx: number;
+      run: number;
+      toTarget: number;
+      x: number;
+      y: number;
+    }
+    const cands: Cand[] = [];
+    let pathTo: (idx: number) => { x: number; y: number }[];
+
+    const ng = navGraph;
+    const navStart = ng ? areaAt(ng, last.x, last.y) : null;
+    if (ng && navStart !== null) {
+      const field = navDistanceField(ng, navStart);
+      for (let i = 0; i < ng.n; i++) {
+        const run = field.dist[i];
+        if (!isFinite(run) || run === 0) continue;
+        const d = Math.hypot(ng.cx[i] - tx, ng.cy[i] - ty);
+        if (d <= range + loosePx) {
+          cands.push({ idx: i, run, toTarget: d, x: ng.cx[i], y: ng.cy[i] });
+        }
+      }
+      pathTo = idx => {
+        const raw = navPathPoints(ng, field, idx);
+        const full = [{ x: last.x, y: last.y }, ...raw.slice(1)];
+        return stringPull(ng.walkMask, ng.width, ng.height, full).slice(1);
+      };
+    } else {
+      const field = buildDistanceField(navGrid, last.x, last.y);
+      if (!field) return false;
+      for (let idx = 0; idx < field.dist.length; idx++) {
+        const run = field.dist[idx];
+        if (!isFinite(run) || run === 0) continue;
+        const c = cellCenter(navGrid, idx);
+        const d = Math.hypot(c.x - tx, c.y - ty);
+        if (d <= range + loosePx) {
+          cands.push({ idx, run, toTarget: d, x: c.x, y: c.y });
+        }
+      }
+      pathTo = idx => {
+        const cellPts = pathToCell(navGrid, field, idx);
+        const full = [{ x: last.x, y: last.y }, ...cellPts.slice(1)];
+        return stringPull(mask, w, h, full).slice(1);
+      };
+    }
+    cands.sort((a, b) => a.run - b.run || a.toTarget - b.toTarget);
+
+    // 1) aikaisin suora heitto: osuu aina tarkasti klikattuun kohteeseen
+    let straight: Cand | null = null;
+    for (const c of cands) {
+      if (c.toTarget <= range && hasLineOfSight(mask, w, h, c.x, c.y, tx, ty, [])) {
+        straight = c;
+        break;
+      }
+    }
+
+    // 2) kimmoheitto: nykypaikka ja solut juoksujärjestyksessä. Tarkasti osuva
+    //    kimmo (miss <= tightPx) voittaa suoran vain selvästi lyhyemmällä
+    //    juoksulla; epätarkka kimmo kelpaa vain viimeisenä oljenkortena.
+    type Hit = { idx: number; run: number; sol: NonNullable<ReturnType<typeof solveBounceToTarget>> };
+    let tightBounce: Hit | null = null;
+    let looseBounce: Hit | null = null;
+    const tryPoints = [{ idx: -1, run: 0, toTarget: 0, x: last.x, y: last.y }, ...cands];
+    let coarseTried = 0;
+    let fineTried = 0;
+    const cap = straight ? 20 : 40;
+    for (const c of tryPoints) {
+      // marginaali: pieni lisäkävely puhtaaseen suoraan heittoon on parempi
+      // kuin niukasti aikaisempi kimmoke
+      if (straight && c.run + winMarginPx >= straight.run) break;
+      if (coarseTried++ >= cap) break;
+      const coarse = solveBounceToTarget(mask, w, h, c.x, c.y, tx, ty, type, upp, true);
+      if (!coarse) continue;
+      if (coarse.missPx <= tightPx * 2 && fineTried < 3) {
+        fineTried++;
+        const fine = solveBounceToTarget(mask, w, h, c.x, c.y, tx, ty, type, upp) ?? coarse;
+        if (fine.missPx <= tightPx) {
+          tightBounce = { idx: c.idx, run: c.run, sol: fine };
+          break;
+        }
+        if (!looseBounce) looseBounce = { idx: c.idx, run: c.run, sol: fine };
+      } else if (!looseBounce) {
+        looseBounce = { idx: c.idx, run: c.run, sol: coarse };
+      }
+    }
+
+    // valinta: tarkka kimmo (selvästi aikaisin) > suora (osuu tarkasti) > epätarkka kimmo
+    let chosenIdx: number;
+    let chosenSol: Hit['sol'] | null;
+    if (tightBounce) {
+      chosenIdx = tightBounce.idx;
+      chosenSol = tightBounce.sol;
+    } else if (straight) {
+      chosenIdx = straight.idx;
+      chosenSol = null;
+    } else if (looseBounce) {
+      chosenIdx = looseBounce.idx;
+      chosenSol = looseBounce.sol;
+    } else {
+      return false;
+    }
+
+    // polku heittopisteeseen adapterin kautta
+    let waypoints: { x: number; y: number }[] = [];
+    if (chosenIdx >= 0) {
+      waypoints = pathTo(chosenIdx);
+      if (waypoints.length === 0) return false;
+    }
+    commit(waypoints, chosenSol ? bounceUtil(chosenSol) : { type, x: tx, y: ty });
+    return true;
+  }
+
+  function handleMapClick(x: number, y: number, hitPlayerId: string | null) {
+    if (mode.kind === 'addPlayer') {
+      const p: Player = {
+        id: newId(),
+        team: mode.team,
+        name: nextName(mode.team),
+        weapon: mode.team === 'CT' ? 'm4' : 'ak',
+        waypoints: [{ x, y, wait: 0, move: 'run' }],
+      };
+      setPlayers(ps => [...ps, p]);
+      setSelectedId(p.id);
+      setSelectedWpIndex(null);
+      setMode({ kind: 'route' });
+    } else if (mode.kind === 'route' && selectedId) {
+      setPlayers(ps =>
+        ps.map(p =>
+          p.id === selectedId
+            ? { ...p, waypoints: [...p.waypoints, { x, y, wait: 0, move: 'run' }] }
+            : p,
+        ),
+      );
+      setSelectedWpIndex(null);
+    } else if (mode.kind === 'throwTarget' && selected && effectiveWpIndex !== null) {
+      const from = selected.waypoints[effectiveWpIndex];
+      const utility = makeUtility(from, mode.utility, mode.bounce, x, y);
+      if (!utility) return;
+      const wpIndex = effectiveWpIndex;
+      setPlayers(ps =>
+        ps.map(p =>
+          p.id === selectedId
+            ? {
+                ...p,
+                waypoints: p.waypoints.map((wp, i) =>
+                  i === wpIndex ? { ...wp, utility } : wp,
+                ),
+              }
+            : p,
+        ),
+      );
+      setMode({ kind: 'route' });
+    } else if (mode.kind === 'autoRoute' && selected) {
+      if (!autoRouteTo(x, y)) {
+        window.alert('Reittiä ei löytynyt – kohde voi olla seinän sisällä tai eristetyllä alueella.');
+        return;
+      }
+      setSelectedWpIndex(null);
+      setMode({ kind: 'route' });
+    } else if (mode.kind === 'autoRunThrow' && selected) {
+      if (!autoRunAndThrow(x, y, mode.utility)) {
+        window.alert('Heittoa kohteeseen ei löytynyt edes lähemmäs juostuna.');
+        return;
+      }
+      setSelectedWpIndex(null);
+      setMode({ kind: 'route' });
+    } else {
+      setSelectedId(hitPlayerId);
+      setSelectedWpIndex(null);
+    }
+  }
+
+  function removeUtility(wpIndex: number) {
+    if (!selectedId) return;
+    setPlayers(ps =>
+      ps.map(p =>
+        p.id === selectedId
+          ? {
+              ...p,
+              waypoints: p.waypoints.map((wp, i) => {
+                if (i !== wpIndex) return wp;
+                const { utility: _removed, ...rest } = wp;
+                return rest;
+              }),
+            }
+          : p,
+      ),
+    );
+  }
+
+  function undoWaypoint() {
+    if (!selectedId) return;
+    setPlayers(ps =>
+      ps.map(p =>
+        p.id === selectedId && p.waypoints.length > 1
+          ? { ...p, waypoints: p.waypoints.slice(0, -1) }
+          : p,
+      ),
+    );
+  }
+
+  function clearRoute() {
+    if (!selectedId) return;
+    setPlayers(ps =>
+      ps.map(p =>
+        p.id === selectedId ? { ...p, waypoints: p.waypoints.slice(0, 1) } : p,
+      ),
+    );
+  }
+
+  function setWait(wpIndex: number, wait: number) {
+    if (!selectedId) return;
+    setPlayers(ps =>
+      ps.map(p =>
+        p.id === selectedId
+          ? {
+              ...p,
+              waypoints: p.waypoints.map((wp, i) =>
+                i === wpIndex ? { ...wp, wait: Math.max(0, wait) } : wp,
+              ),
+            }
+          : p,
+      ),
+    );
+  }
+
+  /** Siirtää reittipisteen uuteen paikkaan (hiirivedon lopussa). Mahdollinen heitto siirtyy pisteen mukana. */
+  function moveWaypoint(playerId: string, wpIndex: number, x: number, y: number) {
+    setPlayers(ps =>
+      ps.map(p => {
+        if (p.id !== playerId) return p;
+        return {
+          ...p,
+          waypoints: p.waypoints.map((wp, i) => {
+            if (i !== wpIndex) return wp;
+            const dx = x - wp.x;
+            const dy = y - wp.y;
+            const moved: typeof wp = { ...wp, x, y };
+            // heitto (kohde + mahdollinen kimmorata) siirtyy pisteen mukana
+            if (wp.utility) {
+              const u = wp.utility;
+              moved.utility = {
+                ...u,
+                x: u.x + dx,
+                y: u.y + dy,
+                bounce: u.bounce
+                  ? {
+                      ...u.bounce,
+                      path: u.bounce.path.map(pt => ({ ...pt, x: pt.x + dx, y: pt.y + dy })),
+                    }
+                  : undefined,
+              };
+            }
+            return moved;
+          }),
+        };
+      }),
+    );
+  }
+
+  function setMove(wpIndex: number, move: MoveModeId) {
+    if (!selectedId) return;
+    setPlayers(ps =>
+      ps.map(p =>
+        p.id === selectedId
+          ? {
+              ...p,
+              waypoints: p.waypoints.map((wp, i) => (i === wpIndex ? { ...wp, move } : wp)),
+            }
+          : p,
+      ),
+    );
+  }
+
+  function setWeapon(weapon: WeaponId) {
+    if (!selectedId) return;
+    setPlayers(ps => ps.map(p => (p.id === selectedId ? { ...p, weapon } : p)));
+  }
+
+  function removePlayer(id: string) {
+    setPlayers(ps => ps.filter(p => p.id !== id));
+    if (selectedId === id) {
+      setSelectedId(null);
+      setMode({ kind: 'select' });
+    }
+  }
+
+  function changeMap(id: string) {
+    if (players.length > 0 && !window.confirm('Kartan vaihto tyhjentää pelaajat ja reitit. Jatketaanko?')) {
+      return;
+    }
+    setMapId(id);
+    setPlayers([]);
+    setSelectedId(null);
+    setMode({ kind: 'select' });
+    setTime(0);
+    setPlaying(false);
+  }
+
+  function handleSave() {
+    const name = projectName.trim();
+    if (!name) return;
+    saveProject({ name, mapId, players });
+    setSavedNames(listProjects());
+    setLoadName(name);
+  }
+
+  function applyProject(p: { name: string; mapId: string; players: Player[] }) {
+    setMapId(MAPS.some(m => m.id === p.mapId) ? p.mapId : MAPS[0].id);
+    setPlayers(p.players);
+    setProjectName(p.name);
+    setSelectedId(null);
+    setMode({ kind: 'select' });
+    setTime(0);
+    setPlaying(false);
+  }
+
+  function handleLoad() {
+    const p = loadProject(loadName);
+    if (p) applyProject(normalizeProject(p));
+  }
+
+  function handleDelete() {
+    if (!loadName) return;
+    deleteProject(loadName);
+    setSavedNames(listProjects());
+    setLoadName('');
+  }
+
+  async function handleImport(file: File | undefined) {
+    if (!file) return;
+    try {
+      applyProject(normalizeProject(await importProjectFile(file)));
+      setSavedNames(listProjects());
+    } catch {
+      window.alert('Tiedoston lukeminen epäonnistui – tarkista, että se on tästä sovelluksesta viety JSON.');
+    }
+  }
+
+  async function handleImportDemo(file: File | undefined) {
+    if (!file) return;
+    try {
+      const round = parseDemoFile(JSON.parse(await file.text()));
+      setDemo(round);
+      setMapId(round.mapId);
+      setShowDemo(true);
+      setTime(0);
+      setPlaying(false);
+    } catch (e) {
+      window.alert(
+        `Demon tuonti epäonnistui: ${e instanceof Error ? e.message : 'tuntematon virhe'}.\n\n` +
+          'Odotettu muoto on dem2json.py:n tuottama JSON (ks. README).',
+      );
+    }
+  }
+
+  const modeHint =
+    mode.kind === 'addPlayer'
+      ? `Klikkaa karttaa sijoittaaksesi ${mode.team}-pelaajan.`
+      : mode.kind === 'route'
+        ? 'Klikkaa karttaa lisätäksesi reittipisteitä. Oikea klikkaus poistaa viimeisimmän, Esc lopettaa.'
+        : mode.kind === 'throwTarget'
+          ? mode.bounce
+            ? `Klikkaa karttaa antaaksesi heittosuunnan (${UTILITIES[mode.utility].label}). Rata kimpoaa seinistä.`
+            : `Klikkaa karttaa asettaaksesi kohteen: ${UTILITIES[mode.utility].label}.`
+          : mode.kind === 'autoRoute'
+            ? 'Klikkaa määränpää – reitti lasketaan automaattisesti viimeisestä pisteestä seiniä kiertäen.'
+            : mode.kind === 'autoRunThrow'
+              ? `Nopein reitti + heitto (${UTILITIES[mode.utility].label}): klikkaa kohde – sovellus laskee nopeimman reitin ja heittää heti kun kranaatti kantaa perille.`
+              : 'Valitse pelaaja klikkaamalla sitä kartalla tai listasta.';
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <h1>CS2 Tactical Planner</h1>
+        <div className="project-controls">
+          <input
+            className="name-input"
+            value={projectName}
+            onChange={e => setProjectName(e.target.value)}
+            placeholder="Projektin nimi"
+          />
+          <button className="btn" onClick={handleSave}>Tallenna</button>
+          <select className="saved-select" value={loadName} onChange={e => setLoadName(e.target.value)}>
+            <option value="">– tallennetut –</option>
+            {savedNames.map(n => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+          <button className="btn" onClick={handleLoad} disabled={!loadName}>Avaa</button>
+          <button className="btn" onClick={handleDelete} disabled={!loadName}>Poista</button>
+          <button className="btn" onClick={() => exportProject({ name: projectName, mapId, players })}>
+            Vie JSON
+          </button>
+          <button className="btn" onClick={() => importRef.current?.click()}>Tuo JSON</button>
+          <input
+            ref={importRef}
+            type="file"
+            accept="application/json,.json"
+            style={{ display: 'none' }}
+            onChange={e => {
+              void handleImport(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+          <button className="btn" onClick={() => demoRef.current?.click()}>Tuo demo</button>
+          <input
+            ref={demoRef}
+            type="file"
+            accept="application/json,.json"
+            style={{ display: 'none' }}
+            onChange={e => {
+              void handleImportDemo(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+        </div>
+      </header>
+
+      <div className="main">
+        <aside className="sidebar">
+          <section>
+            <h2>Kartta</h2>
+            <select className="map-select" value={mapId} onChange={e => changeMap(e.target.value)}>
+              {MAPS.map(m => (
+                <option key={m.id} value={m.id}>{m.name}</option>
+              ))}
+            </select>
+            <label className="toggle-row">
+              <input
+                type="checkbox"
+                checked={showSoundRadius}
+                onChange={e => setShowSoundRadius(e.target.checked)}
+              />
+              Juoksuäänen kuuluvuus (~1100 u)
+            </label>
+            <label className="toggle-row">
+              <input
+                type="checkbox"
+                checked={showVision}
+                onChange={e => setShowVision(e.target.checked)}
+              />
+              Näkölinjat ja kohtaamiset
+            </label>
+            <p className="hint">
+              {navGraph
+                ? `Nav-verkko käytössä (${navGraph.n} aluetta): reitit huomioivat laatikot, portaat ja hypyt.`
+                : 'Ei nav-verkkoa tälle kartalle – reititys pikselimaskilla (ks. README: nav2json).'}
+            </p>
+          </section>
+
+          {demo && (
+            <section>
+              <h2>Demo</h2>
+              <p className="hint">
+                {demo.mapName} · {demo.tracks.length} pelaajaa · {demo.duration.toFixed(0)} s
+                {demo.mapId !== mapId && ' (eri kartta valittuna)'}
+              </p>
+              <label className="toggle-row">
+                <input type="checkbox" checked={showDemo} onChange={e => setShowDemo(e.target.checked)} />
+                Näytä demopelaajat
+              </label>
+              <button className="btn" onClick={() => setDemo(null)}>
+                Poista demo
+              </button>
+            </section>
+          )}
+
+          <section>
+            <h2>Pelaajat</h2>
+            <div className="btn-row">
+              <button
+                className={`btn btn-add-ct ${mode.kind === 'addPlayer' && mode.team === 'CT' ? 'active' : ''}`}
+                onClick={() => setMode({ kind: 'addPlayer', team: 'CT' })}
+              >
+                + CT
+              </button>
+              <button
+                className={`btn btn-add-t ${mode.kind === 'addPlayer' && mode.team === 'T' ? 'active' : ''}`}
+                onClick={() => setMode({ kind: 'addPlayer', team: 'T' })}
+              >
+                + T
+              </button>
+            </div>
+            <p className="hint">{modeHint}</p>
+            <ul className="player-list">
+              {players.map(p => (
+                <li
+                  key={p.id}
+                  className={p.id === selectedId ? 'selected' : ''}
+                  onClick={() => {
+                    setSelectedId(p.id);
+                    setSelectedWpIndex(null);
+                  }}
+                >
+                  <span className={`dot ${p.team}`} />
+                  <span className="player-name">{p.name}</span>
+                  <span className="meta">
+                    {p.waypoints.length - 1} pistettä · {routeEndTime(p, map.unitsPerPixel).toFixed(0)} s
+                  </span>
+                  <button
+                    className="btn-del"
+                    title="Poista pelaaja"
+                    onClick={e => {
+                      e.stopPropagation();
+                      removePlayer(p.id);
+                    }}
+                  >
+                    ✕
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {players.length === 0 && <p className="hint">Ei pelaajia. Lisää pelaaja yllä olevista napeista.</p>}
+          </section>
+
+          {selected && (
+            <section>
+              <h2>{selected.name} – reitti</h2>
+              <label className="weapon-row">
+                Ase{' '}
+                <select
+                  value={selected.weapon}
+                  onChange={e => setWeapon(e.target.value as WeaponId)}
+                >
+                  {(Object.keys(WEAPONS) as WeaponId[]).map(w => (
+                    <option key={w} value={w}>
+                      {WEAPONS[w].label} ({WEAPONS[w].speed} u/s)
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="btn-row">
+                <button
+                  className={`btn ${mode.kind === 'route' ? 'active' : ''}`}
+                  onClick={() => setMode({ kind: 'route' })}
+                >
+                  Piirrä reittiä
+                </button>
+                <button
+                  className={`btn ${mode.kind === 'autoRoute' ? 'active' : ''}`}
+                  onClick={() => setMode({ kind: 'autoRoute' })}
+                  disabled={!navGrid}
+                  title="Laske reitti automaattisesti klikattuun kohtaan"
+                >
+                  Laske reitti
+                </button>
+                <button className="btn" onClick={undoWaypoint} disabled={selected.waypoints.length <= 1}>
+                  Kumoa piste
+                </button>
+                <button className="btn" onClick={clearRoute} disabled={selected.waypoints.length <= 1}>
+                  Tyhjennä
+                </button>
+              </div>
+              <h3 className="subheading">Utility</h3>
+              <div className="btn-row">
+                {(Object.keys(UTILITIES) as UtilityType[]).map(u => (
+                  <button
+                    key={u}
+                    className={`btn btn-util ${
+                      (mode.kind === 'throwTarget' || mode.kind === 'autoRunThrow') &&
+                      mode.utility === u
+                        ? 'active'
+                        : ''
+                    }`}
+                    onClick={() =>
+                      setMode(
+                        throwMethod === 'autoRunThrow'
+                          ? { kind: 'autoRunThrow', utility: u }
+                          : { kind: 'throwTarget', utility: u, bounce: bounceMode },
+                      )
+                    }
+                  >
+                    {UTILITIES[u].label}
+                  </button>
+                ))}
+              </div>
+              <div className="throw-opts">
+                <label className="power-row">
+                  Heittotapa{' '}
+                  <select
+                    className="move-select"
+                    value={throwMethod}
+                    onChange={e => {
+                      setThrowMethod(e.target.value as ThrowMethod);
+                      if (mode.kind === 'throwTarget' || mode.kind === 'autoRunThrow') {
+                        setMode({ kind: 'route' });
+                      }
+                    }}
+                  >
+                    <option value="autoRunThrow" disabled={!navGrid}>
+                      Nopein reitti + heitto (klikkaa kohde)
+                    </option>
+                    <option value="manual">Manuaali (klikkaa kohde)</option>
+                  </select>
+                </label>
+                {throwMethod === 'manual' && (
+                  <>
+                    <label className="toggle-row">
+                      <input
+                        type="checkbox"
+                        checked={bounceMode}
+                        onChange={e => {
+                          setBounceMode(e.target.checked);
+                          if (mode.kind === 'throwTarget') {
+                            setMode({ ...mode, bounce: e.target.checked });
+                          }
+                        }}
+                      />
+                      Kimmoheitto (kimpoaa seinistä)
+                    </label>
+                    {bounceMode && (
+                      <label className="power-row">
+                        Voima{' '}
+                        <select
+                          className="move-select"
+                          value={bouncePower}
+                          onChange={e => setBouncePower(e.target.value as ThrowPower)}
+                        >
+                          {(Object.keys(THROW_POWERS) as ThrowPower[]).map(p => (
+                            <option key={p} value={p}>
+                              {THROW_POWERS[p].label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </>
+                )}
+              </div>
+              <p className="hint">
+                {throwMethod === 'autoRunThrow'
+                  ? 'Nopein reitti + heitto: valitse utility ja klikkaa kohde. Sovellus laskee nopeimman reitin ja heittopaikan, josta kranaatti päätyy perille – heittää nykypaikalta jos yltää, muuten juoksee juuri sen verran lähemmäs. Ajoitus näkyy aikajanalla.'
+                  : bounceMode
+                    ? 'Manuaali: heitto lähtee valitusta reittipisteestä. Klikkaus antaa heittosuunnan; rata kimpoaa seinistä.'
+                    : 'Manuaali: heitto lähtee valitusta reittipisteestä (oletuksena viimeisestä). Valitse tyyppi ja klikkaa kohde.'}
+              </p>
+              <ol className="wp-list">
+                {selected.waypoints.map((wp, i) => (
+                  <li
+                    key={i}
+                    className={i === effectiveWpIndex ? 'wp-selected' : ''}
+                    onClick={() => setSelectedWpIndex(i)}
+                  >
+                    <div className="wp-main">
+                      <span>{i === 0 ? 'Lähtö' : `Piste ${i}`}</span>
+                      {i > 0 && (
+                        <select
+                          className="move-select"
+                          value={wp.move}
+                          onChange={e => setMove(i, e.target.value as MoveModeId)}
+                        >
+                          {(Object.keys(MOVE_MODES) as MoveModeId[]).map(m => (
+                            <option key={m} value={m}>
+                              {MOVE_MODES[m].label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <label>
+                        odotus{' '}
+                        <input
+                          type="number"
+                          min={0}
+                          step={0.5}
+                          value={wp.wait}
+                          onChange={e => setWait(i, Number(e.target.value))}
+                        />{' '}
+                        s
+                      </label>
+                    </div>
+                    {wp.utility && (
+                      <div className="wp-util">
+                        <span
+                          className="util-dot"
+                          style={{ background: UTILITIES[wp.utility.type].color }}
+                        />
+                        {UTILITIES[wp.utility.type].label}
+                        <button
+                          className="btn-del"
+                          title="Poista heitto"
+                          onClick={e => {
+                            e.stopPropagation();
+                            removeUtility(i);
+                          }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ol>
+              <p className="hint">
+                Reitin kesto: {routeEndTime(selected, map.unitsPerPixel).toFixed(1)} s
+              </p>
+            </section>
+          )}
+
+          {showVision && contactIvs.length > 0 && (
+            <section>
+              <h2>Kohtaamiset</h2>
+              <ul className="contact-list">
+                {contactIvs.slice(0, 15).map((iv, i) => (
+                  <li
+                    key={i}
+                    title="Siirry kohtaamisen alkuun"
+                    onClick={() => {
+                      setTime(iv.start);
+                      setPlaying(false);
+                    }}
+                  >
+                    <span className="contact-time">{iv.start.toFixed(1)} s</span>
+                    <span>
+                      {iv.tName} ↔ {iv.ctName}
+                    </span>
+                    <span className="meta">{(iv.end - iv.start).toFixed(1)} s</span>
+                  </li>
+                ))}
+                {contactIvs.length > 15 && (
+                  <li className="hint">… ja {contactIvs.length - 15} muuta</li>
+                )}
+              </ul>
+            </section>
+          )}
+        </aside>
+
+        <MapCanvas
+          map={map}
+          players={players}
+          selectedId={selectedId}
+          time={time}
+          mode={mode}
+          showSoundRadius={showSoundRadius}
+          selectedWpIndex={effectiveWpIndex}
+          mapImage={mapVision?.image ?? null}
+          contacts={contacts}
+          demoPlayers={demoPlayers}
+          onMapClick={handleMapClick}
+          onMapRightClick={undoWaypoint}
+          onWaypointMove={moveWaypoint}
+        />
+      </div>
+
+      <Timeline
+        time={time}
+        duration={duration}
+        playing={playing}
+        rate={rate}
+        contacts={contactIvs}
+        onTimeChange={t => setTime(t)}
+        onPlayToggle={() => setPlaying(p => !p)}
+        onReset={() => {
+          setTime(0);
+          setPlaying(false);
+        }}
+        onRateChange={setRate}
+      />
+    </div>
+  );
+}

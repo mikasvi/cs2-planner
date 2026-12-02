@@ -1,0 +1,59 @@
+import { ContactInterval } from '../vision';
+
+interface Props {
+  time: number;
+  duration: number;
+  playing: boolean;
+  rate: number;
+  contacts: ContactInterval[];
+  onTimeChange: (t: number) => void;
+  onPlayToggle: () => void;
+  onReset: () => void;
+  onRateChange: (r: number) => void;
+}
+
+export function Timeline({ time, duration, playing, rate, contacts, onTimeChange, onPlayToggle, onReset, onRateChange }: Props) {
+  return (
+    <div className="timeline">
+      <button className="btn btn-play" onClick={onPlayToggle} title={playing ? 'Pysäytä' : 'Toista'}>
+        {playing ? '⏸' : '▶'}
+      </button>
+      <button className="btn btn-reset" onClick={onReset} title="Alkuun">
+        ⏮
+      </button>
+      <div className="slider-wrap">
+        <div className="contact-marks">
+          {contacts.map((iv, i) => (
+            <div
+              key={i}
+              className="contact-mark"
+              title={`${iv.tName} ↔ ${iv.ctName} · ${iv.start.toFixed(1)}–${iv.end.toFixed(1)} s`}
+              style={{
+                left: `${(iv.start / duration) * 100}%`,
+                width: `${Math.max(0.4, ((iv.end - iv.start) / duration) * 100)}%`,
+              }}
+            />
+          ))}
+        </div>
+        <input
+          className="timeline-slider"
+          type="range"
+          min={0}
+          max={duration}
+          step={0.1}
+          value={time}
+          onChange={e => onTimeChange(Number(e.target.value))}
+        />
+      </div>
+      <span className="time-label">
+        {time.toFixed(1)} s / {duration.toFixed(0)} s
+      </span>
+      <select className="rate-select" value={rate} onChange={e => onRateChange(Number(e.target.value))}>
+        <option value={0.5}>0.5×</option>
+        <option value={1}>1×</option>
+        <option value={2}>2×</option>
+        <option value={4}>4×</option>
+      </select>
+    </div>
+  );
+}

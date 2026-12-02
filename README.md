@@ -1,0 +1,207 @@
+# CS2 Tactical Planner
+
+![A T player and a CT player with computed routes, a smoke, a line of sight and the footstep radius on Mirage](docs/screenshot.png)
+
+## In short (English)
+
+A browser-based 2D tool for planning and simulating Counter-Strike 2 rounds:
+place players on a map, give them routes and grenade throws, and play the round
+back on a timeline. The user interface and the rest of this document are in
+Finnish.
+
+- **Stack:** React 18, TypeScript, HTML5 Canvas, Vite, Vitest; Python scripts
+  for converting navigation meshes and match demos
+- **Pathfinding:** A* and Dijkstra over a wall mask derived from the radar
+  image, or over the game's navigation mesh
+- **Simulation:** movement timing per weapon and stance, a 2D grenade bounce
+  model, line-of-sight analysis with smoke occlusion
+- **How it was made:** a personal project, developed with Claude Code as an AI
+  coding assistant. I chose the features and directed the work iteratively.
+- **Limitations:** the model is two-dimensional and ignores height differences
+
+Radar images are not included in the repository. After `npm install`, run
+`npm run maps` to download them, then `npm run dev`.
+
+## Yleiskuvaus
+
+Selainpohjainen 2D-työkalu Counter-Strike 2 -kierrosten suunnitteluun ja
+simulointiin ylhäältä päin nähtävällä kartalla.
+
+## Ominaisuudet (v0.2)
+
+- Seitsemän karttaa oikeilla pelistä puretuilla tutkakuvilla: Mirage, Dust2,
+  Inferno, Ancient, Anubis, Nuke ja Cache (CS2-versio). Nuke on valittavissa
+  erikseen ylä- ja alakertana, koska sovellus ei mallinna korkeuseroja
+- CT- ja T-pelaajien lisääminen kartalle
+- Reittien piirtäminen pelaajille klikkaamalla
+- Todelliset CS2-liikkumisnopeudet: pelaajan ase (veitsi 250 u/s … AWP 200 u/s)
+  ja liikkumistapa reittiväleittäin (juoksu / kävely 52 % / kyykky 34 %)
+- Odotusaika (pysähdys) mille tahansa reittipisteelle
+- Juoksuäänen kuuluvuussäde (~1100 yksikköä) pelaajan ympärillä; näkyy vain
+  kun pelaaja juoksee, sillä kävely ja kyykky ovat äänettömiä
+- Utility-heitot reittipisteistä: savu (144 u, 20 s), molotov (7 s), flash ja
+  HE. Heitto lähtee kun pelaaja saapuu pisteelle; simulaatio näyttää kranaatin
+  lennon ja vaikutusalueen oikealla ajoituksella
+- Kimmoheitto: 2D-fysiikkamalli, jossa kranaatti kimpoaa seinistä. Klikkaus
+  antaa heittosuunnan, ja rata simuloidaan seinämaskia vasten (kimmoisuus,
+  kitka, sytytysajat). Voima valittavissa (täysi/keski/pehmeä)
+- Kohtaamis- ja näkyvyysanalyysi: punaiset näkölinjat CT–T-parien välillä,
+  kohtaamisvälit aikajanassa ja klikattava kohtaamislista. Näkyvyys lasketaan
+  tutkakuvasta johdetulla seinämaskilla, ja aktiiviset savut katkaisevat linjan
+- Demojen tuonti: oikean CS2-ottelun pelaajaliikkeet kartalle. Demo jäsennetään
+  erillisellä työkalulla (`tools/dem2json.py`) JSONiksi, jonka sovellus lukee ja
+  toistaa aikajanalla oikeilla koordinaateilla
+- Reittien automaattilaskenta: "Laske reitti" laskee kävelykelpoisen reitin
+  viimeisestä pisteestä klikattuun kohtaan seiniä kiertäen
+- Navigointiverkko: kartoille, joille on tuotu CS2:n oma nav-verkko
+  (`public/navs/`, mukana Mirage/Dust2/Inferno/Ancient/Anubis), reititys
+  huomioi laatikot, portaat ja hypyt – reitit kulkevat vain sieltä, missä
+  pelissä oikeasti pääsee, ja hypyille annetaan aikasakko reittivalinnassa
+- "Nopein reitti + heitto" (oletusheittotapa): klikkaa vain kohde, niin sovellus
+  etsii koko kartalta aikaisimman heittopaikan (Dijkstra-etäisyyskenttä) – myös
+  suoralta reitiltä poikkeavan sivuaskeleen päästä, jos heittolinja aukeaa sieltä
+  aikaisemmin. Heittää nykypaikalta jos yltää (suora tai seinän ohi kimpoava),
+  muuten juoksee juuri sen verran, että heitto kantaa. Yhdellä klikkauksella
+  syntyy koko ajoitussimulaatio
+- Reittipisteiden raahaus: tartu pisteeseen hiirellä ja vedä se uuteen paikkaan
+  (mahdollinen heitto siirtyy pisteen mukana)
+- Aikajana: toisto, pysäytys, kelaus ja toistonopeus (0.5×–4×)
+- Projektien tallennus selaimen localStorageen sekä vienti/tuonti JSON-tiedostoina
+
+## Käynnistys
+
+```bash
+npm install
+npm run maps   # hakee tutkakuvat public/maps/-kansioon (kerran)
+npm run dev
+```
+
+Sovellus aukeaa osoitteessa http://localhost:5173.
+
+## Testit
+
+```bash
+npm test
+```
+
+Vitest-testit kattavat aikataulutuksen (`src/sim.test.ts`) sekä reitinhaun ja
+näkölinjat (`src/pathfind.test.ts`).
+
+## Käyttö
+
+1. Valitse kartta sivupalkista.
+2. Paina **+ CT** tai **+ T** ja klikkaa karttaa sijoittaaksesi pelaajan.
+3. Pelaajan sijoittamisen jälkeen reittitila on päällä: jokainen klikkaus
+   lisää reittipisteen. Oikea klikkaus poistaa viimeisimmän pisteen ja
+   **Esc** palauttaa valintatilaan. Olemassa olevan reittipisteen voi myös
+   **raahata** hiirellä uuteen paikkaan (valinta- tai reittitilassa).
+4. Valitse pelaajan ase (määrää maksiminopeuden) ja kullekin reittivälille
+   liikkumistapa (juoksu, kävely tai kyykky) sivupalkin reittilistasta.
+   Reittipisteille voi lisäksi asettaa odotusajan (esim. kulman pito).
+   - **Laske reitti:** manuaalisen piirron sijaan voit painaa "Laske reitti" ja
+     klikata määränpään; reitti viimeisestä pisteestä sinne lasketaan
+     automaattisesti seiniä kiertäen (A*-haku seinämaskin päällä).
+5. Lisää heitto painamalla utility-nappia (Savu/Molotov/Flash/HE) ja klikkaamalla
+   kartalta. Heittotapa-valikossa on kaksi vaihtoehtoa, ja heiton poistat pisteen
+   rivin ✕-napista.
+   - **Nopein reitti + heitto** (oletus): klikkaa vain kohde. Sovellus etsii
+     todellisen juoksumatkan mukaan aikaisimman pisteen, josta utility päätyy
+     perille – tarvittaessa myös suoralta reitiltä poikkeavan sivuaskeleen
+     päästä – ja reitittää pelaajan sinne. Heittää nykypaikalta jos kranaatti
+     yltää (suora tai seinän ohi kimpoava). Yhdellä klikkauksella syntyy koko
+     ajoitussimulaatio. Kimmoheitto voi laskeutua hieman kohteen ohi
+     (toleranssin sisällä); suora heitto osuu tarkasti.
+   - **Manuaali:** heitto lähtee valitsemastasi reittipisteestä (oletuksena
+     viimeisestä) klikattuun kohteeseen. Rastita "Kimmoheitto" ja valitse voima,
+     jos haluat kranaatin kimpoavan seinistä – silloin klikkaus antaa
+     heittosuunnan.
+6. Paina ▶ aikajanalta – pelaajat liikkuvat reittejään pitkin. Liukusäätimellä
+   voi kelata mihin tahansa kierroksen hetkeen.
+
+### Navigointiverkko (laatikot, portaat, hypyt)
+
+Tutkakuvan pikselimaski ei tiedä, onko este hypättävä laatikko vai seinä.
+CS2:n oma navigointiverkko (.nav) tietää: se kuvaa kävelykelpoiset alueet
+korkeuksineen ja yhteydet vain sieltä, missä kulku on mahdollista. Sovellus
+lataa verkon automaattisesti tiedostosta `public/navs/<kartta>.json`, jos se
+on olemassa (mukana valmiiksi viidelle kartalle), ja käyttää sitä
+reititykseen; muuten reititys tehdään pikselimaskilla. Tila näkyy
+sivupalkin Kartta-osiossa.
+
+Uuden kartan verkko tuotetaan awpy-kirjastolla:
+
+```bash
+pip install awpy
+awpy get navs                        # lataa jäsennetyt verkot ~/.awpy/navs/
+python tools/nav2json.py --all       # muuntaa ne public/navs/-kansioon
+```
+
+Rajoitteet: hyppyjen aikasakko (~0,6 s) vaikuttaa reittivalintaan mutta ei
+vielä näytettyyn ajoitukseen; Nuke odottaa kerrosten z-käsittelyä ja Cachelle
+awpy ei (vielä) tarjoa verkkoa – ne käyttävät pikselimaskia.
+
+### Demon tuonti
+
+CS2:n `.dem`-tiedostot ovat Source 2 -protobuf-muotoa, joita ei jäsennetä
+selaimessa. Muunna demo ensin JSONiksi mukana tulevalla työkalulla:
+
+```bash
+pip install demoparser2
+python tools/dem2json.py ottelu.dem -o kierros.json --round 1 --hz 8
+```
+
+Tuo syntynyt JSON sovelluksen **Tuo demo** -napista. Sovellus vaihtaa kartan
+demon mukaiseksi ja piirtää pelaajat neliöinä (jälkiviivalla) aikajanan
+mukaan. Demoa ei tallenneta projektin mukana – se pidetään muistissa ja
+tuodaan tarvittaessa uudelleen. Nopea kokeilu onnistuu tiedostolla
+[public/sample-demo.json](public/sample-demo.json) (synteettinen Mirage-esimerkki).
+
+Koordinaatit muunnetaan pelin maailmayksiköistä tutkakuvan pikseleiksi kartan
+overview-datalla (posX/posY/scale), joten pelaajat osuvat oikeille paikoille.
+
+Ajoitukset lasketaan pelin oikeista nopeuksista ja karttojen todellisesta
+mittakaavasta (overview-datan scale, yksikköä/pikseli). Kiihdytystä tai
+porrasnousuja ei mallinneta, joten ajat ovat hieman optimistisia mutta hyvin
+lähellä pelin todellisia. Aikajanan pituus on vähintään 115 s eli
+CS2-kierroksen pituus.
+
+Näkyvyysanalyysi perustuu tutkakuvan läpinäkyvyyteen: pelattava alue on
+kuvassa peittävää ja seinät läpinäkyviä, joten alfakanavasta saadaan
+seinämaski näkölinjojen laskentaan. Maski ei tunne korkeuseroja (boostit,
+parvekkeet, ikkunat), joten tulos on pohjapiirroksen mukainen likiarvo.
+Kohtaamisvälit lasketaan 0,25 s:n näyttein.
+
+Reittien automaattilaskenta käyttää samaa seinämaskia: A*-haku tehdään
+karkealla ruudukolla (seiniä levennetään pelaajan levyisellä marginaalilla),
+minkä jälkeen polku yksinkertaistetaan näkölinjoilla muutamaksi
+reittipisteeksi. Se etsii lyhimmän pohjatason reitin – ei huomioi korkeuseroja
+eikä "mieluisinta" kulkulinjaa. Sijoita pelaaja kävelykelpoiselle alueelle,
+jotta laskenta lähtee puhtaasti liikkeelle.
+
+Kimmoheitto käyttää samaa seinämaskia törmäyksiin. Kyseessä on ylhäältä
+kuvattu 2D-malli, joka jättää korkeuden huomiotta: se ei tunne matalia
+esteitä (joiden yli oikea kranaatti lentää) eikä kattojen yli kaartuvia
+lineuppeja. Malli vastaa lattiatasolla kulkevia heittoja, jotka kimpoavat
+täyskorkeista seinistä – esimerkiksi flashien kulmakimmokkeita käytävissä.
+Ilmalento ja maarullaus on niputettu yhdeksi vaimenevaksi liu'uksi.
+
+Heiton fysiikka on kalibroitu pelin arvoihin: lähtönopeus ~750 u/s (CS:n
+kranaatin heittonopeus), ja kitka on säädetty niin, että täysheiton kokonais­
+kantama on ~840 yksikköä (~2,1 s lentoaika) – realistinen vahva heitto.
+
+## Huomioita
+
+Tutkakuvat on purettu pelin tiedostoista ja ne ovat Valve Corporationin
+omaisuutta, joten ne eivät ole mukana repossa. `npm run maps` hakee ne
+lähteestä [MurkyYT/cs2-map-icons](https://github.com/MurkyYT/cs2-map-icons).
+Myös `public/navs/`-kansion navigointiverkot (muunnettu awpy-kirjaston
+aineistosta) ja karttojen mittakaavatiedot ovat peräisin pelin datasta.
+Projekti ei ole Valven tukema eikä siihen sidoksissa, ja se on tarkoitettu
+henkilökohtaiseen käyttöön. Kuvakaappauksessa näkyvä karttakuva on Valven
+omaisuutta.
+
+Uusi kartta lisätään lataamalla tutkakuva `public/maps/`-kansioon, lisäämällä
+se tiedostoon `tools/fetch-maps.mjs` ja sen mittakaavatiedot tiedostoon
+`src/maps.ts`.
+
+Jatkokehitysideat on kirjattu tiedostoon [SUUNNITELMA.md](SUUNNITELMA.md).

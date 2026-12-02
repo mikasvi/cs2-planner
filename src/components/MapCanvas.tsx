@@ -1,0 +1,409 @@
+import { useEffect, useRef, useState } from 'react';
+import { FOOTSTEP_AUDIBLE_UNITS, UTILITIES, stateAt, utilityEvents } from '../sim';
+import { bouncePositionAt } from '../bounce';
+import { MapDef, Mode, Player, Team } from '../types';
+import { Contact } from '../vision';
+
+const TEAM_COLOR: Record<Team, string> = { CT: '#5aa2e8', T: '#e8b34b' };
+/** Pelaajapisteen säde ruutupikseleinä (skaalataan karttatilaan piirrettäessä). */
+const PLAYER_RADIUS = 9;
+
+export interface DemoPlayer {
+  team: Team;
+  name: string;
+  x: number;
+  y: number;
+  trail: { x: number; y: number }[];
+}
+
+interface Props {
+  map: MapDef;
+  players: Player[];
+  selectedId: string | null;
+  time: number;
+  mode: Mode;
+  showSoundRadius: boolean;
+  selectedWpIndex: number | null;
+  mapImage: HTMLImageElement | null;
+  contacts: Contact[];
+  demoPlayers: DemoPlayer[];
+  onMapClick: (x: number, y: number, hitPlayerId: string | null) => void;
+  onMapRightClick: () => void;
+  onWaypointMove: (playerId: string, wpIndex: number, x: number, y: number) => void;
+}
+
+export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadius, selectedWpIndex, mapImage, contacts, demoPlayers, onMapClick, onMapRightClick, onWaypointMove }: Props) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  // reittipisteen raahaus: elävä esikatselusijainti + lippu, joka nielee raahausta seuraavan klikin
+  const [dragPos, setDragPos] = useState<{ wpIndex: number; x: number; y: number } | null>(null);
+  const grabbedRef = useRef(false);
+  const [hoverGrab, setHoverGrab] = useState(false);
+
+  useEffect(() => {
+    const el = wrapRef.current!;
+    const update = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    update();
+    return () => ro.disconnect();
+  }, []);
+
+  const dpr = window.devicePixelRatio || 1;
+  const scale = Math.min(size.w / map.width, size.h / map.height) || 1;
+  const ox = (size.w - map.width * scale) / 2;
+  const oy = (size.h - map.height * scale) / 2;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || size.w === 0 || size.h === 0) return;
+    const ctx = canvas.getContext('2d')!;
+    // ruutupikseleinä annetut mitat karttayksiköiksi, jotta koko pysyy vakiona zoomista riippumatta
+    const px = (n: number) => n / scale;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#14171e';
+    ctx.fillRect(0, 0, size.w, size.h);
+
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.scale(scale, scale);
+
+    // tutkakuva
+    ctx.fillStyle = '#10131a';
+    ctx.fillRect(0, 0, map.width, map.height);
+    if (mapImage) {
+      ctx.drawImage(mapImage, 0, 0, map.width, map.height);
+    } else {
+      ctx.fillStyle = '#8b93a7';
+      ctx.font = `600 ${px(14)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Ladataan karttaa…', map.width / 2, map.height / 2);
+    }
+    ctx.strokeStyle = '#2a3140';
+    ctx.lineWidth = px(2);
+    ctx.strokeRect(0, 0, map.width, map.height);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    // juoksuäänen kuuluvuus: vain juoksu tuottaa askelääniä
+    if (showSoundRadius) {
+      const soundRadius = FOOTSTEP_AUDIBLE_UNITS / map.unitsPerPixel;
+      for (const p of players) {
+        const state = stateAt(p, time, map.unitsPerPixel);
+        if (!state || state.move !== 'run') continue;
+        const color = TEAM_COLOR[p.team];
+
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.08;
+        ctx.beginPath();
+        ctx.arc(state.x, state.y, soundRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = 0.4;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = px(1.5);
+        ctx.setLineDash([px(6), px(5)]);
+        ctx.beginPath();
+        ctx.arc(state.x, state.y, soundRadius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    // reitit
+    for (const p of players) {
+      const isSelected = p.id === selectedId;
+      const color = TEAM_COLOR[p.team];
+      ctx.globalAlpha = isSelected ? 1 : 0.5;
+      // raahauksen aikana valitun pelaajan raahattava piste piirretään esikatselusijaintiin
+      const wps =
+        isSelected && dragPos
+          ? p.waypoints.map((w, i) => (i === dragPos.wpIndex ? { ...w, x: dragPos.x, y: dragPos.y } : w))
+          : p.waypoints;
+
+      if (wps.length > 1) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = px(isSelected ? 3 : 2);
+        ctx.beginPath();
+        ctx.moveTo(wps[0].x, wps[0].y);
+        for (let i = 1; i < wps.length; i++) {
+          ctx.lineTo(wps[i].x, wps[i].y);
+        }
+        ctx.stroke();
+      }
+
+      for (let i = 0; i < wps.length; i++) {
+        const wp = wps[i];
+        const beingDragged = isSelected && dragPos != null && i === dragPos.wpIndex;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(wp.x, wp.y, px(beingDragged ? 5 : 3.5), 0, Math.PI * 2);
+        ctx.fill();
+        if (isSelected && wp.wait > 0) {
+          ctx.fillStyle = '#dfe3ea';
+          ctx.font = `${px(11)}px system-ui, sans-serif`;
+          ctx.fillText(`${wp.wait}s`, wp.x, wp.y - px(11));
+        }
+        if (isSelected && (i === selectedWpIndex || beingDragged)) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = px(1.5);
+          ctx.beginPath();
+          ctx.arc(wp.x, wp.y, px(6.5), 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+
+      // valitun pelaajan suunnitellut heitot: rata (suora tai kimmo) + kohdemerkki
+      if (isSelected) {
+        for (const wp of wps) {
+          if (!wp.utility) continue;
+          const util = UTILITIES[wp.utility.type];
+          ctx.strokeStyle = util.color;
+          ctx.lineWidth = px(1.5);
+          ctx.setLineDash([px(4), px(4)]);
+          ctx.beginPath();
+          ctx.moveTo(wp.x, wp.y);
+          if (wp.utility.bounce) {
+            for (const pt of wp.utility.bounce.path) ctx.lineTo(pt.x, pt.y);
+          } else {
+            ctx.lineTo(wp.utility.x, wp.utility.y);
+          }
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.arc(wp.utility.x, wp.utility.y, px(4), 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // utilityjen vaikutusalueet ja lennossa olevat kranaatit
+    for (const p of players) {
+      for (const ev of utilityEvents(p, map.unitsPerPixel)) {
+        const util = UTILITIES[ev.type];
+        if (time >= ev.landTime && time < ev.endTime) {
+          const progress = (time - ev.landTime) / (ev.endTime - ev.landTime);
+          // flash ja HE häipyvät nopeasti; savu ja molotov pysyvät tasaisina
+          const fading = ev.type === 'flash' || ev.type === 'he';
+          const alpha = fading ? 0.55 * (1 - progress) : 0.45;
+          ctx.fillStyle = util.color;
+          ctx.globalAlpha = alpha;
+          ctx.beginPath();
+          ctx.arc(ev.to.x, ev.to.y, util.radiusUnits / map.unitsPerPixel, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = Math.min(1, alpha + 0.25);
+          ctx.strokeStyle = util.color;
+          ctx.lineWidth = px(1.5);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        } else if (time >= ev.throwTime && time < ev.landTime) {
+          let gx: number;
+          let gy: number;
+          if (ev.bouncePath) {
+            const pos = bouncePositionAt(ev.bouncePath, time - ev.throwTime);
+            gx = pos.x;
+            gy = pos.y;
+          } else {
+            const f = (time - ev.throwTime) / (ev.landTime - ev.throwTime);
+            gx = ev.from.x + (ev.to.x - ev.from.x) * f;
+            gy = ev.from.y + (ev.to.y - ev.from.y) * f;
+          }
+          ctx.fillStyle = util.color;
+          ctx.strokeStyle = '#0d0f14';
+          ctx.lineWidth = px(1.5);
+          ctx.beginPath();
+          ctx.arc(gx, gy, px(4.5), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+    }
+
+    // näkölinjat CT–T-parien välillä
+    ctx.strokeStyle = '#ff5a5a';
+    ctx.lineWidth = px(1.5);
+    ctx.globalAlpha = 0.75;
+    for (const c of contacts) {
+      ctx.beginPath();
+      ctx.moveTo(c.ax, c.ay);
+      ctx.lineTo(c.bx, c.by);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // pelaajat ajanhetkellä `time`
+    for (const p of players) {
+      const pos = stateAt(p, time, map.unitsPerPixel);
+      if (!pos) continue;
+      const isSelected = p.id === selectedId;
+      const r = px(PLAYER_RADIUS);
+
+      if (isSelected) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = px(2);
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, r + px(4), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = TEAM_COLOR[p.team];
+      ctx.strokeStyle = '#0d0f14';
+      ctx.lineWidth = px(2);
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `600 ${px(12)}px system-ui, sans-serif`;
+      ctx.strokeStyle = 'rgba(13, 15, 20, 0.85)';
+      ctx.lineWidth = px(3);
+      ctx.strokeText(p.name, pos.x, pos.y - r - px(8));
+      ctx.fillText(p.name, pos.x, pos.y - r - px(8));
+    }
+
+    // demopelaajat (tuodusta ottelusta): neliö + jälkiviiva erottamaan reiteistä
+    for (const d of demoPlayers) {
+      const color = TEAM_COLOR[d.team];
+      if (d.trail.length > 1) {
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.4;
+        ctx.lineWidth = px(2);
+        ctx.beginPath();
+        ctx.moveTo(d.trail[0].x, d.trail[0].y);
+        for (let i = 1; i < d.trail.length; i++) ctx.lineTo(d.trail[i].x, d.trail[i].y);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      const s = px(PLAYER_RADIUS * 1.5);
+      ctx.fillStyle = color;
+      ctx.strokeStyle = '#0d0f14';
+      ctx.lineWidth = px(2);
+      ctx.fillRect(d.x - s / 2, d.y - s / 2, s, s);
+      ctx.strokeRect(d.x - s / 2, d.y - s / 2, s, s);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `600 ${px(11)}px system-ui, sans-serif`;
+      ctx.strokeStyle = 'rgba(13, 15, 20, 0.85)';
+      ctx.lineWidth = px(3);
+      ctx.strokeText(d.name, d.x, d.y - s / 2 - px(7));
+      ctx.fillText(d.name, d.x, d.y - s / 2 - px(7));
+    }
+
+    ctx.restore();
+  }, [map, players, selectedId, time, size, scale, ox, oy, dpr, mapImage, showSoundRadius, selectedWpIndex, contacts, demoPlayers, dragPos]);
+
+  function toMapCoords(e: { clientX: number; clientY: number }): { x: number; y: number } {
+    const rect = canvasRef.current!.getBoundingClientRect();
+    return {
+      x: (e.clientX - rect.left - ox) / scale,
+      y: (e.clientY - rect.top - oy) / scale,
+    };
+  }
+
+  /** Valitun pelaajan reittipiste kohdassa (x,y), tai null. Ylimmät (viimeksi piirretyt) ensin. */
+  function waypointAt(x: number, y: number): number | null {
+    const sel = players.find(p => p.id === selectedId);
+    if (!sel) return null;
+    const r = 11 / scale;
+    for (let i = sel.waypoints.length - 1; i >= 0; i--) {
+      const wp = sel.waypoints[i];
+      if (Math.hypot(wp.x - x, wp.y - y) <= r) return i;
+    }
+    return null;
+  }
+
+  const canDrag = mode.kind === 'select' || mode.kind === 'route';
+
+  function handleMouseDown(e: React.MouseEvent) {
+    if (e.button !== 0 || !canDrag || !selectedId) return;
+    const start = toMapCoords(e);
+    const idx = waypointAt(start.x, start.y);
+    if (idx === null) return;
+    e.preventDefault();
+    grabbedRef.current = true; // niellään mouseupia seuraava click, ettei lisätä pistettä
+    let moved = false;
+    setDragPos({ wpIndex: idx, x: start.x, y: start.y });
+
+    const clamp = (ev: MouseEvent) => {
+      const { x, y } = toMapCoords(ev);
+      return {
+        x: Math.max(0, Math.min(map.width, x)),
+        y: Math.max(0, Math.min(map.height, y)),
+      };
+    };
+    const onMove = (ev: MouseEvent) => {
+      moved = true;
+      const { x, y } = clamp(ev);
+      setDragPos({ wpIndex: idx, x, y });
+    };
+    const onUp = (ev: MouseEvent) => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      setDragPos(null);
+      if (moved) {
+        const { x, y } = clamp(ev);
+        onWaypointMove(selectedId, idx, x, y);
+      }
+      // grabbedRef nielee tarttumista seuraavan clickin (handleClick nollaa sen);
+      // varmuusnollaus siltä varalta ettei click osu canvasille (esim. vapautus ulkopuolella)
+      setTimeout(() => {
+        grabbedRef.current = false;
+      }, 0);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }
+
+  function handleHover(e: React.MouseEvent) {
+    if (grabbedRef.current) return;
+    const { x, y } = toMapCoords(e);
+    const over = canDrag && selectedId != null && waypointAt(x, y) !== null;
+    if (over !== hoverGrab) setHoverGrab(over);
+  }
+
+  function handleClick(e: React.MouseEvent) {
+    if (grabbedRef.current) {
+      grabbedRef.current = false;
+      return; // tämä klik seurasi raahaystä
+    }
+    const { x, y } = toMapCoords(e);
+    if (x < 0 || y < 0 || x > map.width || y > map.height) return;
+
+    const hitRadius = (PLAYER_RADIUS + 5) / scale;
+    let hit: string | null = null;
+    for (const p of players) {
+      const pos = stateAt(p, time, map.unitsPerPixel);
+      if (pos && Math.hypot(pos.x - x, pos.y - y) <= hitRadius) {
+        hit = p.id;
+      }
+    }
+    onMapClick(x, y, hit);
+  }
+
+  const cursor = dragPos ? 'grabbing' : hoverGrab ? 'grab' : mode.kind === 'select' ? 'default' : 'crosshair';
+
+  return (
+    <div ref={wrapRef} className="canvas-wrap">
+      <canvas
+        ref={canvasRef}
+        width={Math.max(1, Math.round(size.w * dpr))}
+        height={Math.max(1, Math.round(size.h * dpr))}
+        style={{ width: size.w, height: size.h, cursor }}
+        onMouseDown={handleMouseDown}
+        onMouseMove={handleHover}
+        onClick={handleClick}
+        onContextMenu={e => {
+          e.preventDefault();
+          onMapRightClick();
+        }}
+      />
+    </div>
+  );
+}

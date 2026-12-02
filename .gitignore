@@ -1,0 +1,6 @@
+node_modules
+dist
+*.local
+
+# Valven tutkakuvat: ei versionhallintaan (npm run maps)
+public/maps/*.png
