@@ -103,5 +103,8 @@ Kun tämä toimii luotettavasti, uudet ominaisuudet on helpompi lisätä.
 - [x] **v0.20:** epäsymmetrinen kohtaamisanalyysi – kumpi näkee ensin ja
       kuinka paljon aikaisemmin (FOV huomioiden); siirtymät tarkennetaan
       puolitushaulla, tulos kohtaamislistassa, aikajanalla ja kartalla
+- [x] **v0.21:** synkronointiliipaisimet – reittipisteen lähtöehto: toisen
+      pelaajan saapuminen, heiton laskeutuminen tai kellonaika (+ viive);
+      ketjut ratkaistaan, kehät tunnistetaan ja ohitetaan
 - [ ] Yhteistyötila (usea käyttäjä suunnittelee samanaikaisesti; vaatii
       backendin)

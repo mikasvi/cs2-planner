@@ -14,7 +14,8 @@ Finnish.
 - **Pathfinding:** A* and Dijkstra over a wall mask derived from the radar
   image, or over the game's navigation mesh
 - **Simulation:** movement timing per weapon and stance, a 2D grenade bounce
-  model, line-of-sight analysis with smoke occlusion
+  model, line-of-sight analysis with smoke occlusion, per-player field of
+  view, and sync triggers (wait until a teammate arrives or a smoke lands)
 - **How it was made:** a personal project, developed with Claude Code as an AI
   coding assistant. I chose the features and directed the work iteratively.
 - **Limitations:** the model is two-dimensional and ignores height differences
@@ -75,6 +76,12 @@ simulointiin ylhäältä päin nähtävällä kartalla.
   pelaajat näkevät toisensa, joukkueen värinen nuoli, kun vain toinen näkee,
   ja harmaa katkoviiva, kun kumpikaan ei katso toista kohti. Aikajanan
   merkit värittyvät ensin nähneen joukkueen mukaan
+- Synkronointiliipaisimet: reittipisteestä voi lähteä vasta, kun toinen
+  pelaaja saapuu pisteeseensä, heitto (esim. savu) laskeutuu tai kello on
+  tietty aika, valinnaisella reaktioviiveellä. Liipaisimet ketjuuntuvat
+  (C odottaa B:tä, joka odottaa A:ta); toisiaan odottavat liipaisimet
+  (kehä) tunnistetaan ja ohitetaan varoituksen kera. Kartalla violetti
+  katkoviiva näyttää, mitä pelaaja odottaa
 - Aikajana: toisto, pysäytys, kelaus ja toistonopeus (0.5×–4×)
 - Projektien tallennus selaimen localStorageen sekä vienti/tuonti JSON-tiedostoina
 
@@ -94,7 +101,8 @@ Sovellus aukeaa osoitteessa http://localhost:5173.
 npm test
 ```
 
-Vitest-testit kattavat aikataulutuksen ja katsomissuunnan (`src/sim.test.ts`)
+Vitest-testit kattavat aikataulutuksen ja katsomissuunnan (`src/sim.test.ts`),
+synkronointiliipaisimet ketjuineen ja kehineen (`src/sync.test.ts`)
 sekä reitinhaun, näkölinjat, näkökartiot ja epäsymmetriset kohtaamiset
 (`src/pathfind.test.ts`).
 
@@ -113,6 +121,11 @@ sekä reitinhaun, näkölinjat, näkökartiot ja epäsymmetriset kohtaamiset
      Raahaa sitä kääntääksesi suunnan, johon pelaaja katsoo seistessään
      pisteessä. Täytetty kahva = käsin asetettu, ontto = automaattinen
      (tulosuunta). Sivupalkin ✕ palauttaa automaattisen suunnan.
+   - **Lähtöehto (synkronointi):** reittipisteen rivin "lähtö"-valikosta
+     valitaan, milloin pelaaja jatkaa pisteestä: heti, kellonaikana, kun
+     toinen pelaaja saapuu pisteeseensä tai kun heitto laskeutuu. Odotus
+     muuttuu tällöin viiveeksi liipaisusta. Rivillä näkyy liipaisu- ja
+     lähtöhetki; myöhässä saapuva pelaaja jatkaa suoraan.
    - **Laske reitti:** manuaalisen piirron sijaan voit painaa "Laske reitti" ja
      klikata määränpään; reitti viimeisestä pisteestä sinne lasketaan
      automaattisesti seiniä kiertäen (A*-haku seinämaskin päällä).

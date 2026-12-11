@@ -41,7 +41,23 @@ export interface Waypoint {
    * kun pelaaja seisoo tässä pisteessä. Puuttuu = automaattinen (tulosuunta).
    */
   aim?: number;
+  /**
+   * Synkronointiliipaisin: pelaaja lähtee pisteestä vasta, kun ehto
+   * täyttyy. Tällöin `wait` on viive liipaisusta (reaktioaika).
+   */
+  trigger?: SyncTrigger;
 }
+
+/**
+ * Lähtöehto reittipisteelle:
+ * - `arrive`: toinen pelaaja saapuu reittipisteeseensä `wpIndex`
+ * - `utilityLand`: pelaajan pisteestä `wpIndex` lähtenyt heitto laskeutuu
+ * - `time`: kierroksen kellonaika `at` sekunteina
+ */
+export type SyncTrigger =
+  | { kind: 'arrive'; playerId: string; wpIndex: number }
+  | { kind: 'utilityLand'; playerId: string; wpIndex: number }
+  | { kind: 'time'; at: number };
 
 /** Pelaajan ensimmäinen reittipiste on lähtöpaikka. */
 export interface Player {

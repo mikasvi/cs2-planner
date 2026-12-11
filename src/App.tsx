@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MapCanvas } from './components/MapCanvas';
 import { Timeline, contactColor } from './components/Timeline';
+import { TriggerEditor } from './components/TriggerEditor';
 import { MAPS } from './maps';
 import { MOVE_MODES, UTILITIES, WEAPONS, routeEndTime, utilityEvents } from './sim';
 import {
@@ -12,7 +13,8 @@ import {
   normalizeProject,
   saveProject,
 } from './storage';
-import { Mode, MoveModeId, Player, Team, UtilityThrow, UtilityType, WeaponId } from './types';
+import { resolveTriggers, triggerKey } from './sync';
+import { Mode, MoveModeId, Player, SyncTrigger, Team, UtilityThrow, UtilityType, WeaponId } from './types';
 import {
   buildWallMask,
   contactIntervals,
@@ -125,9 +127,17 @@ export default function App() {
       : selected.waypoints.length - 1
     : null;
 
+  /**
+   * Synkronointiliipaisimet ratkaistuina: simulaatio käyttää näitä pelaajia
+   * (odotukset = todellinen seisonta-aika), muokkaus alkuperäisiä.
+   */
+  const plan = useMemo(() => resolveTriggers(players, map.unitsPerPixel), [players, map]);
+  const simPlayers = plan.players;
+  const simSelected = simPlayers.find(p => p.id === selectedId) ?? null;
+
   const duration = useMemo(() => {
     let end = ROUND_TIME;
-    for (const p of players) {
+    for (const p of simPlayers) {
       end = Math.max(end, routeEndTime(p, map.unitsPerPixel));
       for (const ev of utilityEvents(p, map.unitsPerPixel)) {
         end = Math.max(end, ev.endTime);
@@ -135,7 +145,7 @@ export default function App() {
     }
     if (demo && demo.mapId === mapId) end = Math.max(end, demo.duration);
     return end;
-  }, [players, map, demo, mapId]);
+  }, [simPlayers, map, demo, mapId]);
 
   /** Demopelaajat nykyhetkellä (piirretään kartalle, jos demo koskee tätä karttaa). */
   const demoPlayers = useMemo(() => {
@@ -153,14 +163,14 @@ export default function App() {
   /** Näköyhteydet nykyhetkellä (piirretään kartalle). */
   const contacts = useMemo(() => {
     if (!showVision || !mapVision) return [];
-    return contactsAt(players, time, map, mapVision.mask);
-  }, [players, time, map, mapVision, showVision]);
+    return contactsAt(simPlayers, time, map, mapVision.mask);
+  }, [simPlayers, time, map, mapVision, showVision]);
 
   /** Näkökartiot nykyhetkellä; raahauksen esikatselu huomioidaan. */
   const fovCones = useMemo(() => {
     if (!showFov || !mapVision) return [];
     const ps = aimPreview
-      ? players.map(p =>
+      ? simPlayers.map(p =>
           p.id === aimPreview.playerId
             ? {
                 ...p,
@@ -170,15 +180,15 @@ export default function App() {
               }
             : p,
         )
-      : players;
+      : simPlayers;
     return fovConesAt(ps, time, map, mapVision.mask);
-  }, [players, time, map, mapVision, showFov, aimPreview]);
+  }, [simPlayers, time, map, mapVision, showFov, aimPreview]);
 
   /** Kohtaamisvälit koko kierrokselle (aikajana + lista). */
   const contactIvs = useMemo(() => {
     if (!showVision || !mapVision) return [];
-    return contactIntervals(players, map, mapVision.mask, duration);
-  }, [players, map, mapVision, duration, showVision]);
+    return contactIntervals(simPlayers, map, mapVision.mask, duration);
+  }, [simPlayers, map, mapVision, duration, showVision]);
 
   /** Navigointiruudukko reittihaulle (rakennetaan kerran per kartta). */
   const navGrid = useMemo<NavGrid | null>(() => {
@@ -628,6 +638,25 @@ export default function App() {
     );
   }
 
+  /** Asettaa tai poistaa (undefined) reittipisteen lähtöehdon. */
+  function setTrigger(wpIndex: number, trigger: SyncTrigger | undefined) {
+    if (!selectedId) return;
+    setPlayers(ps =>
+      ps.map(p =>
+        p.id === selectedId
+          ? {
+              ...p,
+              waypoints: p.waypoints.map((wp, i) => {
+                if (i !== wpIndex) return wp;
+                const { trigger: _old, ...rest } = wp;
+                return trigger ? { ...rest, trigger } : rest;
+              }),
+            }
+          : p,
+      ),
+    );
+  }
+
   function setWeapon(weapon: WeaponId) {
     if (!selectedId) return;
     setPlayers(ps => ps.map(p => (p.id === selectedId ? { ...p, weapon } : p)));
@@ -856,7 +885,8 @@ export default function App() {
                   <span className={`dot ${p.team}`} />
                   <span className="player-name">{p.name}</span>
                   <span className="meta">
-                    {p.waypoints.length - 1} pistettä · {routeEndTime(p, map.unitsPerPixel).toFixed(0)} s
+                    {p.waypoints.length - 1} pistettä ·{' '}
+                    {routeEndTime(simPlayers.find(q => q.id === p.id) ?? p, map.unitsPerPixel).toFixed(0)} s
                   </span>
                   <button
                     className="btn-del"
@@ -1017,8 +1047,8 @@ export default function App() {
                           ))}
                         </select>
                       )}
-                      <label>
-                        odotus{' '}
+                      <label title={wp.trigger ? 'Viive liipaisusta lähtöön (reaktioaika)' : 'Odotusaika pisteessä'}>
+                        {wp.trigger ? 'viive' : 'odotus'}{' '}
                         <input
                           type="number"
                           min={0}
@@ -1029,6 +1059,18 @@ export default function App() {
                         s
                       </label>
                     </div>
+                    <TriggerEditor
+                      players={players}
+                      ownerId={selected.id}
+                      wpIndex={i}
+                      trigger={wp.trigger}
+                      status={plan.triggers.get(triggerKey(selected.id, i))}
+                      defaultTime={time}
+                      onChange={t => {
+                        setSelectedWpIndex(i);
+                        setTrigger(i, t);
+                      }}
+                    />
                     {wp.aim !== undefined && (
                       <div className="wp-util" title="Katsomissuunta, kun pelaaja seisoo pisteessä">
                         Katse {aimDegrees(wp.aim)}°
@@ -1067,7 +1109,12 @@ export default function App() {
                 ))}
               </ol>
               <p className="hint">
-                Reitin kesto: {routeEndTime(selected, map.unitsPerPixel).toFixed(1)} s
+                Reitin kesto: {routeEndTime(simSelected ?? selected, map.unitsPerPixel).toFixed(1)} s
+              </p>
+              <p className="hint">
+                Lähtöehto: pelaaja seisoo pisteessä, kunnes toinen pelaaja saapuu
+                pisteeseensä, heitto laskeutuu tai kello on tietty aika – sitten viiveen
+                verran ja liikkeelle. Myöhässä saapuva jatkaa suoraan.
               </p>
               <p className="hint">
                 Katsomissuunta: liikkuessa pelaaja katsoo kulkusuuntaan. Pisteessä seistessä
@@ -1112,7 +1159,7 @@ export default function App() {
 
         <MapCanvas
           map={map}
-          players={players}
+          players={simPlayers}
           selectedId={selectedId}
           time={time}
           mode={mode}

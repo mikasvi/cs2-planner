@@ -392,3 +392,29 @@ select {
 .toggle-row input {
   accent-color: #5aa2e8;
 }
+
+/* v0.21: synkronointiliipaisimet */
+.wp-trigger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: #8b93a7;
+}
+
+.wp-trigger select {
+  max-width: 190px;
+  padding: 2px 4px;
+  font-size: 11px;
+}
+
+.trigger-status {
+  flex-basis: 100%;
+  color: #b48cff;
+}
+
+.trigger-status.trigger-issue {
+  color: #ff7a7a;
+}

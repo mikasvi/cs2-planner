@@ -1,4 +1,4 @@
-import { BouncePathPoint, MoveModeId, Player, UtilityType, WeaponId } from './types';
+import { BouncePathPoint, MoveModeId, Player, UtilityThrow, UtilityType, WeaponId } from './types';
 
 /**
  * CS2:n maksimijuoksunopeudet ase kädessä (peliyksikköä/s).
@@ -63,6 +63,18 @@ export interface UtilityEvent {
   bouncePath?: BouncePathPoint[];
 }
 
+/** Heiton lentoaika: kimmoheitossa simulaatiosta, muuten matkasta. */
+export function throwFlightTime(
+  from: { x: number; y: number },
+  u: UtilityThrow,
+  unitsPerPixel: number,
+): number {
+  return u.bounce
+    ? u.bounce.flightTime
+    : THROW_FLIGHT_BASE_SEC +
+        (Math.hypot(u.x - from.x, u.y - from.y) * unitsPerPixel) / THROW_SPEED_UNITS_PER_SEC;
+}
+
 /** Pelaajan kaikki heitot aikataulutettuina: heitto lähtee pisteelle saavuttaessa. */
 export function utilityEvents(p: Player, unitsPerPixel: number): UtilityEvent[] {
   if (p.waypoints.length === 0) return [];
@@ -72,12 +84,7 @@ export function utilityEvents(p: Player, unitsPerPixel: number): UtilityEvent[] 
     const u = wp.utility;
     if (!u) return;
     const throwTime = schedule[i].arrive;
-    // kimmoheitossa lentoaika tulee simulaatiosta, muuten matkasta
-    const flight = u.bounce
-      ? u.bounce.flightTime
-      : THROW_FLIGHT_BASE_SEC +
-        (Math.hypot(u.x - wp.x, u.y - wp.y) * unitsPerPixel) / THROW_SPEED_UNITS_PER_SEC;
-    const landTime = throwTime + flight;
+    const landTime = throwTime + throwFlightTime(wp, u, unitsPerPixel);
     events.push({
       type: u.type,
       from: { x: wp.x, y: wp.y },
@@ -97,7 +104,7 @@ interface ScheduleEntry {
 }
 
 /** Nopeus kuvapikseleinä sekunnissa. */
-function pixelSpeed(weapon: WeaponId, move: MoveModeId, unitsPerPixel: number): number {
+export function pixelSpeed(weapon: WeaponId, move: MoveModeId, unitsPerPixel: number): number {
   return (WEAPONS[weapon].speed * MOVE_MODES[move].mult) / unitsPerPixel;
 }
 

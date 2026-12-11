@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FOOTSTEP_AUDIBLE_UNITS, UTILITIES, stateAt, utilityEvents, waypointFacing } from '../sim';
 import { bouncePositionAt } from '../bounce';
-import { MapDef, Mode, Player, Team } from '../types';
+import { MapDef, Mode, Player, SyncTrigger, Team } from '../types';
 import { Contact, FovCone } from '../vision';
 
 const TEAM_COLOR: Record<Team, string> = { CT: '#5aa2e8', T: '#e8b34b' };
@@ -37,6 +37,18 @@ interface Props {
   onWaypointMove: (playerId: string, wpIndex: number, x: number, y: number) => void;
   /** Katsomissuunnan raahaus: `final` = false esikatselu, true = hiiri vapautettu. */
   onWaypointAim: (playerId: string, wpIndex: number, angle: number, final: boolean) => void;
+}
+
+/** Liipaisinlinkkien väri kartalla ja odotusmerkinnöissä. */
+const SYNC_COLOR = '#b48cff';
+
+/** Liipaisimen lähdepiste kartalla: odotettu reittipiste tai heiton laskeutumispaikka. */
+function triggerSource(t: SyncTrigger | undefined, players: Player[]): { x: number; y: number } | null {
+  if (!t || t.kind === 'time') return null;
+  const wp = players.find(p => p.id === t.playerId)?.waypoints[t.wpIndex];
+  if (!wp) return null;
+  if (t.kind === 'arrive') return wp;
+  return wp.utility ? { x: wp.utility.x, y: wp.utility.y } : null;
 }
 
 export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadius, selectedWpIndex, mapImage, contacts, fovCones, demoPlayers, onMapClick, onMapRightClick, onWaypointMove, onWaypointAim }: Props) {
@@ -188,16 +200,42 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
         ctx.beginPath();
         ctx.arc(wp.x, wp.y, px(beingDragged ? 5 : 3.5), 0, Math.PI * 2);
         ctx.fill();
-        if (isSelected && wp.wait > 0) {
-          ctx.fillStyle = '#dfe3ea';
+        // odotus (liipaisimen kanssa todellinen seisonta-aika, ⏱-merkillä)
+        if (isSelected && (wp.wait >= 0.05 || wp.trigger)) {
+          ctx.fillStyle = wp.trigger ? SYNC_COLOR : '#dfe3ea';
           ctx.font = `${px(11)}px system-ui, sans-serif`;
-          ctx.fillText(`${wp.wait}s`, wp.x, wp.y - px(11));
+          const secs = wp.wait >= 0.05 ? ` ${Number(wp.wait.toFixed(1))}s` : '';
+          ctx.fillText(`${wp.trigger ? '⏱' : ''}${secs}`.trim(), wp.x, wp.y + px(21));
         }
         if (isSelected && (i === selectedWpIndex || beingDragged)) {
           ctx.strokeStyle = '#ffffff';
           ctx.lineWidth = px(1.5);
           ctx.beginPath();
           ctx.arc(wp.x, wp.y, px(6.5), 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+
+      // valitun pelaajan liipaisimet: katkoviiva odotuspisteestä liipaisun lähteeseen
+      if (isSelected) {
+        for (const wp of wps) {
+          const src = triggerSource(wp.trigger, players);
+          if (!src) continue;
+          ctx.strokeStyle = SYNC_COLOR;
+          ctx.lineWidth = px(1.5);
+          ctx.setLineDash([px(2), px(4)]);
+          ctx.beginPath();
+          ctx.moveTo(wp.x, wp.y);
+          ctx.lineTo(src.x, src.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          const r = px(5);
+          ctx.beginPath();
+          ctx.moveTo(src.x, src.y - r);
+          ctx.lineTo(src.x + r, src.y);
+          ctx.lineTo(src.x, src.y + r);
+          ctx.lineTo(src.x - r, src.y);
+          ctx.closePath();
           ctx.stroke();
         }
       }
