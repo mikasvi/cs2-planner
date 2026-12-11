@@ -96,5 +96,11 @@ Kun tämä toimii luotettavasti, uudet ominaisuudet on helpompi lisätä.
       portaat, hypyt): tools/nav2json.py (awpy) + public/navs/ + src/nav.ts;
       hyppysakko reittivalintaan, polut yksinkertaistetaan nav-alueiden
       unionia vasten. Mukana Mirage/Dust2/Inferno/Ancient/Anubis
+- [x] **v0.19:** näkökentät (FOV) – katsomissuunta pelaajille (liikkuessa
+      kulkusuunta, pisteessä seistessä raahattava kahva) ja ~106°:n
+      näkökartio, jonka seinät ja savut katkaisevat. Kohtaamisanalyysi on
+      vielä symmetrinen (360°)
+- [ ] **v0.20:** epäsymmetrinen kohtaamisanalyysi – kumpi näkee ensin ja
+      kuinka paljon aikaisemmin (FOV huomioiden)
 - [ ] Yhteistyötila (usea käyttäjä suunnittelee samanaikaisesti; vaatii
       backendin)

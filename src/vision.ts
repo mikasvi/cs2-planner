@@ -1,4 +1,4 @@
-import { UTILITIES, stateAt, utilityEvents } from './sim';
+import { FOV_DEGREES, UTILITIES, stateAt, utilityEvents } from './sim';
 import { MapDef, Player } from './types';
 
 /**
@@ -73,6 +73,76 @@ export function hasLineOfSight(
     if (mask[y * width + x] === 1) return false;
   }
   return true;
+}
+
+/** Säteen askel pikseleinä: sama tarkkuus kuin hasLineOfSightissa. */
+const CONE_RAY_STEP_PX = 2;
+/** Säteiden väli asteina; ~107 sädettä per kartio. */
+const CONE_RAY_SPACING_DEG = 1;
+
+/**
+ * Näkökartio monikulmiona: pelaajan sijainnista lähetetään säteitä
+ * katsomissuunnan molemmin puolin (yhteensä `fovDeg` astetta). Kukin säde
+ * etenee, kunnes osuu seinään, savuun tai kartan reunaan, tai kunnes
+ * `maxRangePx` täyttyy. Palauttaa pisteet [lähtö, säteiden päät...].
+ */
+export function visibilityCone(
+  mask: Uint8Array, width: number, height: number,
+  x: number, y: number, facing: number,
+  smokes: SightBlocker[],
+  fovDeg = FOV_DEGREES,
+  maxRangePx = Math.hypot(width, height),
+): { x: number; y: number }[] {
+  const half = (fovDeg * Math.PI) / 360;
+  const rays = Math.max(2, Math.ceil(fovDeg / CONE_RAY_SPACING_DEG));
+  const points = [{ x, y }];
+  // jos pelaaja seisoo savun sisällä, hän ei näe ulos lainkaan
+  const insideSmoke = smokes.some(s => Math.hypot(x - s.x, y - s.y) < s.r);
+  for (let r = 0; r <= rays; r++) {
+    const a = facing - half + (2 * half * r) / rays;
+    const dx = Math.cos(a);
+    const dy = Math.sin(a);
+    let dist = 0;
+    if (!insideSmoke) {
+      while (dist < maxRangePx) {
+        const next = dist + CONE_RAY_STEP_PX;
+        const px = x + dx * next;
+        const py = y + dy * next;
+        const ix = Math.round(px);
+        const iy = Math.round(py);
+        if (ix < 0 || iy < 0 || ix >= width || iy >= height) break;
+        if (mask[iy * width + ix] === 1) break;
+        if (smokes.some(s => (px - s.x) ** 2 + (py - s.y) ** 2 < s.r * s.r)) break;
+        dist = next;
+      }
+    }
+    points.push({ x: x + dx * dist, y: y + dy * dist });
+  }
+  return points;
+}
+
+export interface FovCone {
+  playerId: string;
+  team: Player['team'];
+  points: { x: number; y: number }[];
+}
+
+/** Kaikkien pelaajien näkökartiot ajanhetkellä `time`. */
+export function fovConesAt(
+  players: Player[], time: number, map: MapDef, mask: Uint8Array,
+): FovCone[] {
+  const smokes = activeSmokesAt(players, time, map);
+  const out: FovCone[] = [];
+  for (const p of players) {
+    const s = stateAt(p, time, map.unitsPerPixel);
+    if (!s) continue;
+    out.push({
+      playerId: p.id,
+      team: p.team,
+      points: visibilityCone(mask, map.width, map.height, s.x, s.y, s.facing, smokes),
+    });
+  }
+  return out;
 }
 
 export interface Contact {

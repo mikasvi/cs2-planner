@@ -13,7 +13,7 @@ import {
   saveProject,
 } from './storage';
 import { Mode, MoveModeId, Player, Team, UtilityThrow, UtilityType, WeaponId } from './types';
-import { buildWallMask, contactIntervals, contactsAt, hasLineOfSight } from './vision';
+import { buildWallMask, contactIntervals, contactsAt, fovConesAt, hasLineOfSight } from './vision';
 import { THROW_POWERS, ThrowPower, maxThrowRangePx, simulateBounce, solveBounceToTarget } from './bounce';
 import { DemoRound, demoStateAt, demoTrailAt, parseDemoFile } from './demo';
 import {
@@ -37,6 +37,16 @@ function newId(): string {
   return `p${Date.now().toString(36)}_${idCounter++}`;
 }
 
+/**
+ * Katsomissuunta pelin yaw-asteina (−180…180, 0 = itä, 90 = pohjoinen),
+ * kuten `getpos` näyttää. Tutkakuvan y-akseli osoittaa alas, joten etumerkki
+ * käännetään.
+ */
+function aimDegrees(angle: number): number {
+  const deg = Math.round((-angle * 180) / Math.PI);
+  return ((((deg + 180) % 360) + 360) % 360) - 180;
+}
+
 export default function App() {
   const [mapId, setMapId] = useState(MAPS[0].id);
   const [players, setPlayers] = useState<Player[]>([]);
@@ -48,6 +58,13 @@ export default function App() {
   const [projectName, setProjectName] = useState('uusi-taktiikka');
   const [showSoundRadius, setShowSoundRadius] = useState(true);
   const [showVision, setShowVision] = useState(true);
+  const [showFov, setShowFov] = useState(true);
+  // katsomissuunnan raahauksen esikatselu: vain kartioille, ei raskaaseen kohtaamisanalyysiin
+  const [aimPreview, setAimPreview] = useState<{
+    playerId: string;
+    wpIndex: number;
+    angle: number;
+  } | null>(null);
   const [selectedWpIndex, setSelectedWpIndex] = useState<number | null>(null);
   const [bounceMode, setBounceMode] = useState(false);
   const [bouncePower, setBouncePower] = useState<ThrowPower>('full');
@@ -131,6 +148,24 @@ export default function App() {
     if (!showVision || !mapVision) return [];
     return contactsAt(players, time, map, mapVision.mask);
   }, [players, time, map, mapVision, showVision]);
+
+  /** Näkökartiot nykyhetkellä; raahauksen esikatselu huomioidaan. */
+  const fovCones = useMemo(() => {
+    if (!showFov || !mapVision) return [];
+    const ps = aimPreview
+      ? players.map(p =>
+          p.id === aimPreview.playerId
+            ? {
+                ...p,
+                waypoints: p.waypoints.map((wp, i) =>
+                  i === aimPreview.wpIndex ? { ...wp, aim: aimPreview.angle } : wp,
+                ),
+              }
+            : p,
+        )
+      : players;
+    return fovConesAt(ps, time, map, mapVision.mask);
+  }, [players, time, map, mapVision, showFov, aimPreview]);
 
   /** Kohtaamisvälit koko kierrokselle (aikajana + lista). */
   const contactIvs = useMemo(() => {
@@ -545,6 +580,33 @@ export default function App() {
     );
   }
 
+  /**
+   * Asettaa pisteen katsomissuunnan (undefined = takaisin automaattiseen).
+   * Raahauksen aikana päivitetään vain esikatselu; tila kirjoitetaan hiiren
+   * vapautuessa, ettei kohtaamisanalyysi laske jokaisella hiiren liikkeellä.
+   */
+  function setAim(playerId: string, wpIndex: number, angle: number | undefined, final = true) {
+    if (!final && angle !== undefined) {
+      setAimPreview({ playerId, wpIndex, angle });
+      return;
+    }
+    setAimPreview(null);
+    setPlayers(ps =>
+      ps.map(p =>
+        p.id === playerId
+          ? {
+              ...p,
+              waypoints: p.waypoints.map((wp, i) => {
+                if (i !== wpIndex) return wp;
+                const { aim: _old, ...rest } = wp;
+                return angle === undefined ? rest : { ...rest, aim: angle };
+              }),
+            }
+          : p,
+      ),
+    );
+  }
+
   function setMove(wpIndex: number, move: MoveModeId) {
     if (!selectedId) return;
     setPlayers(ps =>
@@ -728,6 +790,10 @@ export default function App() {
                 onChange={e => setShowVision(e.target.checked)}
               />
               Näkölinjat ja kohtaamiset
+            </label>
+            <label className="toggle-row">
+              <input type="checkbox" checked={showFov} onChange={e => setShowFov(e.target.checked)} />
+              Näkökentät (FOV ~106°)
             </label>
             <p className="hint">
               {navGraph
@@ -956,6 +1022,21 @@ export default function App() {
                         s
                       </label>
                     </div>
+                    {wp.aim !== undefined && (
+                      <div className="wp-util" title="Katsomissuunta, kun pelaaja seisoo pisteessä">
+                        Katse {aimDegrees(wp.aim)}°
+                        <button
+                          className="btn-del"
+                          title="Palauta automaattinen katsomissuunta (tulosuunta)"
+                          onClick={e => {
+                            e.stopPropagation();
+                            setAim(selected.id, i, undefined);
+                          }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    )}
                     {wp.utility && (
                       <div className="wp-util">
                         <span
@@ -980,6 +1061,11 @@ export default function App() {
               </ol>
               <p className="hint">
                 Reitin kesto: {routeEndTime(selected, map.unitsPerPixel).toFixed(1)} s
+              </p>
+              <p className="hint">
+                Katsomissuunta: liikkuessa pelaaja katsoo kulkusuuntaan. Pisteessä seistessä
+                (odotus tai reitin loppu) suunnan voi kääntää raahaamalla valitun pisteen
+                valkoista kahvaa kartalla.
               </p>
             </section>
           )}
@@ -1022,10 +1108,15 @@ export default function App() {
           selectedWpIndex={effectiveWpIndex}
           mapImage={mapVision?.image ?? null}
           contacts={contacts}
+          fovCones={fovCones}
           demoPlayers={demoPlayers}
           onMapClick={handleMapClick}
           onMapRightClick={undoWaypoint}
           onWaypointMove={moveWaypoint}
+          onWaypointAim={(id, idx, angle, final) => {
+            setSelectedWpIndex(idx);
+            setAim(id, idx, angle, final);
+          }}
         />
       </div>
 

@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { FOOTSTEP_AUDIBLE_UNITS, UTILITIES, stateAt, utilityEvents } from '../sim';
+import { FOOTSTEP_AUDIBLE_UNITS, UTILITIES, stateAt, utilityEvents, waypointFacing } from '../sim';
 import { bouncePositionAt } from '../bounce';
 import { MapDef, Mode, Player, Team } from '../types';
-import { Contact } from '../vision';
+import { Contact, FovCone } from '../vision';
 
 const TEAM_COLOR: Record<Team, string> = { CT: '#5aa2e8', T: '#e8b34b' };
 /** Pelaajapisteen säde ruutupikseleinä (skaalataan karttatilaan piirrettäessä). */
 const PLAYER_RADIUS = 9;
+/** Katsomissuuntakahvan etäisyys reittipisteestä ruutupikseleinä. */
+const AIM_HANDLE_DIST = 34;
+const AIM_HANDLE_RADIUS = 5.5;
 
 export interface DemoPlayer {
   team: Team;
@@ -26,18 +29,24 @@ interface Props {
   selectedWpIndex: number | null;
   mapImage: HTMLImageElement | null;
   contacts: Contact[];
+  /** Näkökartiot nykyhetkellä; tyhjä = ei piirretä. */
+  fovCones: FovCone[];
   demoPlayers: DemoPlayer[];
   onMapClick: (x: number, y: number, hitPlayerId: string | null) => void;
   onMapRightClick: () => void;
   onWaypointMove: (playerId: string, wpIndex: number, x: number, y: number) => void;
+  /** Katsomissuunnan raahaus: `final` = false esikatselu, true = hiiri vapautettu. */
+  onWaypointAim: (playerId: string, wpIndex: number, angle: number, final: boolean) => void;
 }
 
-export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadius, selectedWpIndex, mapImage, contacts, demoPlayers, onMapClick, onMapRightClick, onWaypointMove }: Props) {
+export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadius, selectedWpIndex, mapImage, contacts, fovCones, demoPlayers, onMapClick, onMapRightClick, onWaypointMove, onWaypointAim }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   // reittipisteen raahaus: elävä esikatselusijainti + lippu, joka nielee raahausta seuraavan klikin
   const [dragPos, setDragPos] = useState<{ wpIndex: number; x: number; y: number } | null>(null);
+  // katsomissuunnan raahaus: kahvan kulma esikatselua varten
+  const [aimDrag, setAimDrag] = useState<{ wpIndex: number; angle: number } | null>(null);
   const grabbedRef = useRef(false);
   const [hoverGrab, setHoverGrab] = useState(false);
 
@@ -54,6 +63,22 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
   const scale = Math.min(size.w / map.width, size.h / map.height) || 1;
   const ox = (size.w - map.width * scale) / 2;
   const oy = (size.h - map.height * scale) / 2;
+
+  const canDrag = mode.kind === 'select' || mode.kind === 'route';
+
+  /**
+   * Katsomissuuntakahvan sijainti pisteelle `wpIndex` (karttapikseleinä).
+   * Raahauksen aikana kulma tulee esikatselusta.
+   */
+  function aimHandle(
+    wps: Player['waypoints'], wpIndex: number | null,
+  ): { wpIndex: number; x: number; y: number } | null {
+    if (wpIndex === null || wpIndex >= wps.length) return null;
+    const angle =
+      aimDrag && aimDrag.wpIndex === wpIndex ? aimDrag.angle : waypointFacing(wps, wpIndex);
+    const d = AIM_HANDLE_DIST / scale;
+    return { wpIndex, x: wps[wpIndex].x + Math.cos(angle) * d, y: wps[wpIndex].y + Math.sin(angle) * d };
+  }
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -113,6 +138,25 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;
       }
+    }
+
+    // näkökartiot (seinät ja savut katkaisevat)
+    for (const cone of fovCones) {
+      if (cone.points.length < 3) continue;
+      const color = TEAM_COLOR[cone.team];
+      const isSelected = cone.playerId === selectedId;
+      ctx.beginPath();
+      ctx.moveTo(cone.points[0].x, cone.points[0].y);
+      for (let i = 1; i < cone.points.length; i++) ctx.lineTo(cone.points[i].x, cone.points[i].y);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.globalAlpha = isSelected ? 0.2 : 0.11;
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = px(1);
+      ctx.globalAlpha = isSelected ? 0.6 : 0.3;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
     }
 
     // reitit
@@ -177,6 +221,26 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
           ctx.setLineDash([]);
           ctx.beginPath();
           ctx.arc(wp.utility.x, wp.utility.y, px(4), 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // valitun pisteen katsomissuuntakahva: täytetty = asetettu käsin, ontto = automaattinen
+        const handle = aimHandle(wps, selectedWpIndex);
+        if (handle && canDrag) {
+          const wp = wps[handle.wpIndex];
+          const manual = wp.aim !== undefined || aimDrag != null;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = px(1.5);
+          ctx.setLineDash([px(3), px(3)]);
+          ctx.beginPath();
+          ctx.moveTo(wp.x, wp.y);
+          ctx.lineTo(handle.x, handle.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.arc(handle.x, handle.y, px(AIM_HANDLE_RADIUS), 0, Math.PI * 2);
+          ctx.fillStyle = manual ? '#ffffff' : '#14171e';
+          ctx.fill();
           ctx.stroke();
         }
       }
@@ -252,6 +316,23 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
         ctx.stroke();
       }
 
+      // katsomissuunnan nuoli pelaajapisteen reunalla
+      const fx = Math.cos(pos.facing);
+      const fy = Math.sin(pos.facing);
+      const tip = r + px(7);
+      const base = r - px(2);
+      const wing = px(5.5);
+      ctx.fillStyle = TEAM_COLOR[p.team];
+      ctx.strokeStyle = '#0d0f14';
+      ctx.lineWidth = px(1.5);
+      ctx.beginPath();
+      ctx.moveTo(pos.x + fx * tip, pos.y + fy * tip);
+      ctx.lineTo(pos.x + fx * base - fy * wing, pos.y + fy * base + fx * wing);
+      ctx.lineTo(pos.x + fx * base + fy * wing, pos.y + fy * base - fx * wing);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
       ctx.fillStyle = TEAM_COLOR[p.team];
       ctx.strokeStyle = '#0d0f14';
       ctx.lineWidth = px(2);
@@ -297,7 +378,7 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
     }
 
     ctx.restore();
-  }, [map, players, selectedId, time, size, scale, ox, oy, dpr, mapImage, showSoundRadius, selectedWpIndex, contacts, demoPlayers, dragPos]);
+  }, [map, players, selectedId, time, size, scale, ox, oy, dpr, mapImage, showSoundRadius, selectedWpIndex, contacts, fovCones, demoPlayers, dragPos, aimDrag, mode]);
 
   function toMapCoords(e: { clientX: number; clientY: number }): { x: number; y: number } {
     const rect = canvasRef.current!.getBoundingClientRect();
@@ -319,11 +400,56 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
     return null;
   }
 
-  const canDrag = mode.kind === 'select' || mode.kind === 'route';
+  /** Osuuko (x,y) valitun pisteen katsomissuuntakahvaan? Palauttaa pisteen indeksin. */
+  function aimHandleAt(x: number, y: number): number | null {
+    const sel = players.find(p => p.id === selectedId);
+    if (!sel) return null;
+    const h = aimHandle(sel.waypoints, selectedWpIndex);
+    if (!h) return null;
+    return Math.hypot(h.x - x, h.y - y) <= (AIM_HANDLE_RADIUS + 4) / scale ? h.wpIndex : null;
+  }
+
+  function startAimDrag(idx: number) {
+    const sel = players.find(p => p.id === selectedId);
+    if (!sel || !selectedId) return;
+    const playerId = selectedId;
+    const wp = sel.waypoints[idx];
+    grabbedRef.current = true;
+    let moved = false;
+    let angle = waypointFacing(sel.waypoints, idx);
+    setAimDrag({ wpIndex: idx, angle });
+
+    const onMove = (ev: MouseEvent) => {
+      const { x, y } = toMapCoords(ev);
+      if (Math.hypot(x - wp.x, y - wp.y) < 1e-6) return;
+      moved = true;
+      angle = Math.atan2(y - wp.y, x - wp.x);
+      setAimDrag({ wpIndex: idx, angle });
+      onWaypointAim(playerId, idx, angle, false);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      setAimDrag(null);
+      if (moved) onWaypointAim(playerId, idx, angle, true);
+      setTimeout(() => {
+        grabbedRef.current = false;
+      }, 0);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }
 
   function handleMouseDown(e: React.MouseEvent) {
     if (e.button !== 0 || !canDrag || !selectedId) return;
     const start = toMapCoords(e);
+    // kahva on pisteen päällä piirretty, joten se tarkistetaan ensin
+    const aimIdx = aimHandleAt(start.x, start.y);
+    if (aimIdx !== null) {
+      e.preventDefault();
+      startAimDrag(aimIdx);
+      return;
+    }
     const idx = waypointAt(start.x, start.y);
     if (idx === null) return;
     e.preventDefault();
@@ -364,7 +490,8 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
   function handleHover(e: React.MouseEvent) {
     if (grabbedRef.current) return;
     const { x, y } = toMapCoords(e);
-    const over = canDrag && selectedId != null && waypointAt(x, y) !== null;
+    const over =
+      canDrag && selectedId != null && (aimHandleAt(x, y) !== null || waypointAt(x, y) !== null);
     if (over !== hoverGrab) setHoverGrab(over);
   }
 
@@ -387,7 +514,7 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
     onMapClick(x, y, hit);
   }
 
-  const cursor = dragPos ? 'grabbing' : hoverGrab ? 'grab' : mode.kind === 'select' ? 'default' : 'crosshair';
+  const cursor = dragPos || aimDrag ? 'grabbing' : hoverGrab ? 'grab' : mode.kind === 'select' ? 'default' : 'crosshair';
 
   return (
     <div ref={wrapRef} className="canvas-wrap">

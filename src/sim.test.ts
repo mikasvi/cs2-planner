@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSchedule, routeEndTime, stateAt, utilityEvents } from './sim';
+import { FOV_DEGREES, buildSchedule, routeEndTime, stateAt, utilityEvents } from './sim';
 import { Player } from './types';
 
 // 1 pikseli = 1 peliyksikkö, veitsi kädessä: juoksu 250 px/s
@@ -50,8 +50,48 @@ describe('aikataulutus', () => {
       { x: 0, y: 0, wait: 0, move: 'run' },
       { x: 500, y: 0, wait: 0, move: 'run' },
     ]);
-    expect(stateAt(p, 1, UPP)).toEqual({ x: 250, y: 0, move: 'run' });
-    expect(stateAt(p, 10, UPP)).toEqual({ x: 500, y: 0, move: null });
+    expect(stateAt(p, 1, UPP)).toEqual({ x: 250, y: 0, move: 'run', facing: 0 });
+    expect(stateAt(p, 10, UPP)).toEqual({ x: 500, y: 0, move: null, facing: 0 });
+  });
+});
+
+describe('katsomissuunta', () => {
+  // L-muotoinen reitti: ensin itään, sitten alas (kartalla y kasvaa alaspäin)
+  const route = (aim?: number): Player =>
+    player([
+      { x: 0, y: 0, wait: 0, move: 'run' },
+      { x: 250, y: 0, wait: 2, move: 'run', aim },
+      { x: 250, y: 250, wait: 0, move: 'run' },
+    ]);
+
+  it('lähtöpisteessä katsotaan ensimmäisen reittivälin suuntaan', () => {
+    const p = player([
+      { x: 0, y: 0, wait: 1, move: 'run' },
+      { x: 0, y: 250, wait: 0, move: 'run' },
+    ]);
+    expect(stateAt(p, 0.5, UPP)!.facing).toBeCloseTo(Math.PI / 2);
+  });
+
+  it('liikkuessa katsotaan kulkusuuntaan', () => {
+    expect(stateAt(route(), 0.5, UPP)!.facing).toBeCloseTo(0);
+    // 1 s juoksu + 2 s odotus, sitten alas
+    expect(stateAt(route(), 3.5, UPP)!.facing).toBeCloseTo(Math.PI / 2);
+  });
+
+  it('pisteessä seistessä automaattinen suunta on tulosuunta', () => {
+    expect(stateAt(route(), 2, UPP)!.facing).toBeCloseTo(0);
+    expect(stateAt(route(), 10, UPP)!.facing).toBeCloseTo(Math.PI / 2);
+  });
+
+  it('käsin asetettu suunta pätee vain pisteessä seistessä', () => {
+    const p = route(Math.PI);
+    expect(stateAt(p, 2, UPP)!.facing).toBeCloseTo(Math.PI);
+    expect(stateAt(p, 3.5, UPP)!.facing).toBeCloseTo(Math.PI / 2);
+  });
+
+  it('FOV vastaa 16:9-näytön vaakanäkökenttää', () => {
+    const fov = (2 * Math.atan(Math.tan(Math.PI / 4) * (16 / 9) / (4 / 3)) * 180) / Math.PI;
+    expect(FOV_DEGREES).toBeCloseTo(fov, 1);
   });
 });
 

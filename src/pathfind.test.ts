@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildDistanceField, buildNavGrid, findRoute, pathToCell, stringPull } from './pathfind';
-import { hasLineOfSight } from './vision';
+import { hasLineOfSight, visibilityCone } from './vision';
 
 const W = 100;
 const H = 100;
@@ -37,6 +37,37 @@ describe('näkölinja', () => {
     const open = maskWithWalls();
     expect(hasLineOfSight(open, W, H, 10, 50, 90, 50, [{ x: 50, y: 50, r: 5 }])).toBe(false);
     expect(hasLineOfSight(open, W, H, 10, 50, 90, 50, [{ x: 50, y: 70, r: 5 }])).toBe(true);
+  });
+});
+
+describe('näkökartio', () => {
+  const tip = (pts: Pt[], i: number) => pts[i];
+  const mid = (pts: Pt[]) => pts[Math.floor(pts.length / 2)];
+
+  it('kartio aukeaa katsomissuuntaan ja pysähtyy seinään', () => {
+    // pelaaja (20,40) katsoo itään kohti seinää x=48..52
+    const pts = visibilityCone(WALL_WITH_GAP, W, H, 20, 40, 0, [], 90);
+    expect(pts[0]).toEqual({ x: 20, y: 40 });
+    const centre = mid(pts);
+    expect(centre.x).toBeGreaterThan(44);
+    expect(centre.x).toBeLessThan(48);
+    expect(centre.y).toBeCloseTo(40);
+  });
+
+  it('selän taakse ei näe', () => {
+    const pts = visibilityCone(maskWithWalls(), W, H, 50, 50, 0, [], 90);
+    // kaikki säteiden päät ovat pelaajan edessä (x >= 50)
+    expect(pts.slice(1).every(p => p.x >= 50 - 1e-9)).toBe(true);
+    // reunasäteet ±45°
+    expect(Math.atan2(tip(pts, 1).y - 50, tip(pts, 1).x - 50)).toBeCloseTo(-Math.PI / 4);
+  });
+
+  it('savu katkaisee kartion', () => {
+    const open = maskWithWalls();
+    const clear = mid(visibilityCone(open, W, H, 10, 50, 0, [], 90));
+    const smoked = mid(visibilityCone(open, W, H, 10, 50, 0, [{ x: 50, y: 50, r: 8 }], 90));
+    expect(clear.x).toBeGreaterThan(95);
+    expect(smoked.x).toBeLessThan(43);
   });
 });
 

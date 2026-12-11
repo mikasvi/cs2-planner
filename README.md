@@ -65,6 +65,10 @@ simulointiin ylhäältä päin nähtävällä kartalla.
   syntyy koko ajoitussimulaatio
 - Reittipisteiden raahaus: tartu pisteeseen hiirellä ja vedä se uuteen paikkaan
   (mahdollinen heitto siirtyy pisteen mukana)
+- Näkökentät (FOV): jokaisella pelaajalla on katsomissuunta ja ~106°:n
+  näkökartio (CS2:n vaaka-FOV 16:9-näytöllä), jonka seinät ja savut
+  katkaisevat. Liikkuessa pelaaja katsoo kulkusuuntaan; pisteessä seistessä
+  suunnan voi kääntää raahaamalla valitun pisteen kahvaa (esim. kulman pito)
 - Aikajana: toisto, pysäytys, kelaus ja toistonopeus (0.5×–4×)
 - Projektien tallennus selaimen localStorageen sekä vienti/tuonti JSON-tiedostoina
 
@@ -84,8 +88,8 @@ Sovellus aukeaa osoitteessa http://localhost:5173.
 npm test
 ```
 
-Vitest-testit kattavat aikataulutuksen (`src/sim.test.ts`) sekä reitinhaun ja
-näkölinjat (`src/pathfind.test.ts`).
+Vitest-testit kattavat aikataulutuksen ja katsomissuunnan (`src/sim.test.ts`)
+sekä reitinhaun, näkölinjat ja näkökartiot (`src/pathfind.test.ts`).
 
 ## Käyttö
 
@@ -98,6 +102,10 @@ näkölinjat (`src/pathfind.test.ts`).
 4. Valitse pelaajan ase (määrää maksiminopeuden) ja kullekin reittivälille
    liikkumistapa (juoksu, kävely tai kyykky) sivupalkin reittilistasta.
    Reittipisteille voi lisäksi asettaa odotusajan (esim. kulman pito).
+   - **Katsomissuunta:** valitun reittipisteen vieressä on valkoinen kahva.
+     Raahaa sitä kääntääksesi suunnan, johon pelaaja katsoo seistessään
+     pisteessä. Täytetty kahva = käsin asetettu, ontto = automaattinen
+     (tulosuunta). Sivupalkin ✕ palauttaa automaattisen suunnan.
    - **Laske reitti:** manuaalisen piirron sijaan voit painaa "Laske reitti" ja
      klikata määränpään; reitti viimeisestä pisteestä sinne lasketaan
      automaattisesti seiniä kiertäen (A*-haku seinämaskin päällä).

@@ -132,14 +132,57 @@ export function routeEndTime(p: Player, unitsPerPixel: number): number {
   return schedule[schedule.length - 1].depart;
 }
 
+/**
+ * CS2:n vaakasuuntainen näkökenttä asteina. Peli käyttää 4:3-kuvasuhteelle
+ * 90°:n vaaka-FOV:ta ja laajentaa sitä leveämmille näytöille; 16:9:llä
+ * tulos on 2·atan(tan 45° · (16/9)/(4/3)) ≈ 106,26°.
+ */
+export const FOV_DEGREES = 106.26;
+
 export interface PlayerState {
   x: number;
   y: number;
   /** Käynnissä oleva liikkumistapa tai null, jos pelaaja on paikallaan. */
   move: MoveModeId | null;
+  /** Katsomissuunta radiaaneina (atan2(dy, dx) kartan pikseleissä). */
+  facing: number;
 }
 
-/** Pelaajan sijainti ja liiketila ajanhetkellä `time`. */
+/** Janan i → i+1 suunta, tai null jos pisteet ovat päällekkäin. */
+function segmentDir(wps: Player['waypoints'], i: number): number | null {
+  const a = wps[i];
+  const b = wps[i + 1];
+  if (!a || !b || (a.x === b.x && a.y === b.y)) return null;
+  return Math.atan2(b.y - a.y, b.x - a.x);
+}
+
+/**
+ * Automaattinen katsomissuunta pisteessä `i`: suunta, josta pelaaja saapui
+ * (katse jatkuu kulkusuuntaan). Lähtöpisteessä katsotaan ensimmäisen
+ * reittivälin suuntaan. Etsii lähimmän ei-nollapituisen välin.
+ */
+export function autoFacingAt(wps: Player['waypoints'], i: number): number {
+  for (let j = i - 1; j >= 0; j--) {
+    const d = segmentDir(wps, j);
+    if (d !== null) return d;
+  }
+  for (let j = i; j < wps.length - 1; j++) {
+    const d = segmentDir(wps, j);
+    if (d !== null) return d;
+  }
+  return 0;
+}
+
+/** Katsomissuunta pisteessä seistessä: käsin asetettu tai automaattinen. */
+export function waypointFacing(wps: Player['waypoints'], i: number): number {
+  return wps[i].aim ?? autoFacingAt(wps, i);
+}
+
+/**
+ * Pelaajan sijainti, liiketila ja katsomissuunta ajanhetkellä `time`.
+ * Liikkuessa pelaaja katsoo kulkusuuntaan; pisteessä seistessä pisteen
+ * katsomissuuntaan. Suunta vaihtuu hetkessä (kääntymistä ei mallinneta).
+ */
 export function stateAt(
   p: Player,
   time: number,
@@ -148,23 +191,27 @@ export function stateAt(
   const wps = p.waypoints;
   if (wps.length === 0) return null;
   const schedule = buildSchedule(p, unitsPerPixel);
+  const standing = (i: number): PlayerState => ({
+    x: wps[i].x,
+    y: wps[i].y,
+    move: null,
+    facing: waypointFacing(wps, i),
+  });
 
   for (let i = 0; i < wps.length; i++) {
-    if (time <= schedule[i].depart) {
-      return { x: wps[i].x, y: wps[i].y, move: null };
-    }
+    if (time <= schedule[i].depart) return standing(i);
     if (i < wps.length - 1 && time < schedule[i + 1].arrive) {
       const segment = schedule[i + 1].arrive - schedule[i].depart;
-      if (segment <= 0) return { x: wps[i].x, y: wps[i].y, move: null };
+      if (segment <= 0) return standing(i);
       const f = (time - schedule[i].depart) / segment;
       return {
         x: wps[i].x + (wps[i + 1].x - wps[i].x) * f,
         y: wps[i].y + (wps[i + 1].y - wps[i].y) * f,
         move: wps[i + 1].move,
+        facing: segmentDir(wps, i) ?? waypointFacing(wps, i),
       };
     }
   }
 
-  const last = wps[wps.length - 1];
-  return { x: last.x, y: last.y, move: null };
+  return standing(wps.length - 1);
 }

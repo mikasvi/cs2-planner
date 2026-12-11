@@ -36,6 +36,11 @@ export interface Waypoint {
   move: MoveModeId;
   /** Heitto, joka lähtee kun pelaaja saapuu tälle pisteelle. */
   utility?: UtilityThrow;
+  /**
+   * Katsomissuunta radiaaneina (kartan koordinaatistossa, atan2(dy, dx)),
+   * kun pelaaja seisoo tässä pisteessä. Puuttuu = automaattinen (tulosuunta).
+   */
+  aim?: number;
 }
 
 /** Pelaajan ensimmäinen reittipiste on lähtöpaikka. */
