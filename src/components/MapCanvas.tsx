@@ -289,15 +289,43 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
       }
     }
 
-    // näkölinjat CT–T-parien välillä
-    ctx.strokeStyle = '#ff5a5a';
+    // näkölinjat CT–T-parien välillä: punainen = näkevät toisensa,
+    // joukkueen väri + nuoli = vain toinen näkee, harmaa katko = kumpikaan ei katso
     ctx.lineWidth = px(1.5);
-    ctx.globalAlpha = 0.75;
+    ctx.globalAlpha = 0.8;
     for (const c of contacts) {
+      const oneWay = c.ctSees !== c.tSees;
+      ctx.strokeStyle = c.ctSees && c.tSees
+        ? '#ff5a5a'
+        : oneWay
+          ? TEAM_COLOR[c.ctSees ? 'CT' : 'T']
+          : '#8b93a7';
+      ctx.setLineDash(c.ctSees || c.tSees ? [] : [px(4), px(4)]);
       ctx.beginPath();
       ctx.moveTo(c.ax, c.ay);
       ctx.lineTo(c.bx, c.by);
       ctx.stroke();
+      ctx.setLineDash([]);
+      if (oneWay) {
+        // nuolenkärki nähdyn pelaajan reunalle
+        const [fx, fy, tx, ty] = c.ctSees ? [c.ax, c.ay, c.bx, c.by] : [c.bx, c.by, c.ax, c.ay];
+        const len = Math.hypot(tx - fx, ty - fy);
+        if (len > px(PLAYER_RADIUS + 12)) {
+          const ux = (tx - fx) / len;
+          const uy = (ty - fy) / len;
+          const hx = tx - ux * px(PLAYER_RADIUS + 3);
+          const hy = ty - uy * px(PLAYER_RADIUS + 3);
+          const back = px(9);
+          const wing = px(4.5);
+          ctx.fillStyle = ctx.strokeStyle;
+          ctx.beginPath();
+          ctx.moveTo(hx, hy);
+          ctx.lineTo(hx - ux * back - uy * wing, hy - uy * back + ux * wing);
+          ctx.lineTo(hx - ux * back + uy * wing, hy - uy * back - ux * wing);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
     }
     ctx.globalAlpha = 1;
 

@@ -1,4 +1,11 @@
-import { ContactInterval } from '../vision';
+import { ContactInterval, contactOutcome, describeContact } from '../vision';
+
+/** Kohtaamismerkin väri: ensin nähnyt joukkue, punainen = yhtä aikaa, harmaa = kumpikaan ei katso. */
+export function contactColor(iv: ContactInterval): string {
+  const o = contactOutcome(iv);
+  if (o.kind === 'first' || o.kind === 'unaware') return o.team === 'CT' ? '#5aa2e8' : '#e8b34b';
+  return o.kind === 'simultaneous' ? '#ff5a5a' : '#6b7385';
+}
 
 interface Props {
   time: number;
@@ -27,8 +34,9 @@ export function Timeline({ time, duration, playing, rate, contacts, onTimeChange
             <div
               key={i}
               className="contact-mark"
-              title={`${iv.tName} ↔ ${iv.ctName} · ${iv.start.toFixed(1)}–${iv.end.toFixed(1)} s`}
+              title={`${iv.tName} ↔ ${iv.ctName} · ${iv.start.toFixed(1)}–${iv.end.toFixed(1)} s · ${describeContact(iv)}`}
               style={{
+                background: contactColor(iv),
                 left: `${(iv.start / duration) * 100}%`,
                 width: `${Math.max(0.4, ((iv.end - iv.start) / duration) * 100)}%`,
               }}

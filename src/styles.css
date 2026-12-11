@@ -324,13 +324,21 @@ select {
 }
 
 .contact-list li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   padding: 4px 6px;
   border-radius: 6px;
   cursor: pointer;
   font-size: 12px;
+}
+
+.contact-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.contact-outcome {
+  font-size: 11px;
+  margin: 1px 0 0 52px;
 }
 
 .contact-list li:hover {

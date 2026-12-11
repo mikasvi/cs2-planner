@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { buildDistanceField, buildNavGrid, findRoute, pathToCell, stringPull } from './pathfind';
-import { hasLineOfSight, visibilityCone } from './vision';
+import { MapDef, Player } from './types';
+import {
+  contactIntervals,
+  contactOutcome,
+  describeContact,
+  hasLineOfSight,
+  inFieldOfView,
+  visibilityCone,
+} from './vision';
 
 const W = 100;
 const H = 100;
@@ -68,6 +76,66 @@ describe('näkökartio', () => {
     const smoked = mid(visibilityCone(open, W, H, 10, 50, 0, [{ x: 50, y: 50, r: 8 }], 90));
     expect(clear.x).toBeGreaterThan(95);
     expect(smoked.x).toBeLessThan(43);
+  });
+});
+
+describe('näkökenttä', () => {
+  it('kohde katsomissuunnassa on näkökentässä, selän takana ei', () => {
+    expect(inFieldOfView(0, 0, 0, 10, 0)).toBe(true);
+    expect(inFieldOfView(0, 0, 0, -10, 0)).toBe(false);
+    // 106°:n kartio: ±53° näkyy, ±60° ei
+    const at = (deg: number) => [Math.cos((deg * Math.PI) / 180) * 10, Math.sin((deg * Math.PI) / 180) * 10];
+    expect(inFieldOfView(0, 0, 0, ...(at(50) as [number, number]))).toBe(true);
+    expect(inFieldOfView(0, 0, 0, ...(at(-60) as [number, number]))).toBe(false);
+  });
+
+  it('kulmaero lasketaan oikein ±180°:n yli', () => {
+    // katse lähes länteen (179°), kohde lännessä hieman alempana (−179°)
+    const f = (179 * Math.PI) / 180;
+    expect(inFieldOfView(0, 0, f, -10, 0.3)).toBe(true);
+  });
+});
+
+describe('epäsymmetriset kohtaamiset', () => {
+  // 10 peliyksikköä / px, veitsi: 25 px/s
+  const MAP: MapDef = {
+    id: 'test', name: 'Test', image: '', width: W, height: H,
+    unitsPerPixel: 10, posX: 0, posY: 0,
+  };
+  // CT pitää seinän aukkoa (katsoo kohti pistettä 50,85)
+  const ct = (): Player => ({
+    id: 'ct', team: 'CT', name: 'CT1', weapon: 'knife',
+    waypoints: [{ x: 80, y: 10, wait: 0, move: 'run', aim: Math.atan2(75, -30) }],
+  });
+  // T kävelee seinän takaa itään ja kääntyy lopussa katsomaan CT:tä kohti
+  const t = (finalAim?: number): Player => ({
+    id: 't', team: 'T', name: 'T1', weapon: 'knife',
+    waypoints: [
+      { x: 10, y: 90, wait: 0, move: 'run' },
+      { x: 90, y: 90, wait: 5, move: 'run', aim: finalAim },
+    ],
+  });
+
+  it('kulmaa pitävä CT näkee ensin, T vasta käännyttyään', () => {
+    const [iv] = contactIntervals([ct(), t(Math.atan2(-80, -10))], MAP, WALL_WITH_GAP, 10);
+    // näköyhteys aukeaa kun T ylittää x ≈ 45,7 (35,7 px / 25 px/s ≈ 1,43 s)
+    expect(Math.abs(iv.start - 1.43)).toBeLessThan(0.1);
+    expect(iv.ctSeesAt).toBeCloseTo(iv.start, 2);
+    // T saapuu perille 3,2 s kohdalla ja kääntyy vasta silloin
+    expect(iv.tSeesAt).toBeCloseTo(3.2, 2);
+    const o = contactOutcome(iv);
+    expect(o.kind).toBe('first');
+    if (o.kind === 'first') {
+      expect(o.team).toBe('CT');
+      expect(o.lead).toBeCloseTo(3.2 - iv.start, 2);
+    }
+  });
+
+  it('jos T ei koskaan katso CT:tä kohti, T ei huomaa', () => {
+    const [iv] = contactIntervals([ct(), t()], MAP, WALL_WITH_GAP, 10);
+    expect(iv.tSeesAt).toBeNull();
+    expect(contactOutcome(iv)).toEqual({ kind: 'unaware', team: 'CT' });
+    expect(describeContact(iv)).toBe('CT1 näkee, T1 ei huomaa');
   });
 });
 

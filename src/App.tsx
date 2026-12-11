@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MapCanvas } from './components/MapCanvas';
-import { Timeline } from './components/Timeline';
+import { Timeline, contactColor } from './components/Timeline';
 import { MAPS } from './maps';
 import { MOVE_MODES, UTILITIES, WEAPONS, routeEndTime, utilityEvents } from './sim';
 import {
@@ -13,7 +13,14 @@ import {
   saveProject,
 } from './storage';
 import { Mode, MoveModeId, Player, Team, UtilityThrow, UtilityType, WeaponId } from './types';
-import { buildWallMask, contactIntervals, contactsAt, fovConesAt, hasLineOfSight } from './vision';
+import {
+  buildWallMask,
+  contactIntervals,
+  contactsAt,
+  describeContact,
+  fovConesAt,
+  hasLineOfSight,
+} from './vision';
 import { THROW_POWERS, ThrowPower, maxThrowRangePx, simulateBounce, solveBounceToTarget } from './bounce';
 import { DemoRound, demoStateAt, demoTrailAt, parseDemoFile } from './demo';
 import {
@@ -1083,11 +1090,16 @@ export default function App() {
                       setPlaying(false);
                     }}
                   >
-                    <span className="contact-time">{iv.start.toFixed(1)} s</span>
-                    <span>
-                      {iv.tName} ↔ {iv.ctName}
-                    </span>
-                    <span className="meta">{(iv.end - iv.start).toFixed(1)} s</span>
+                    <div className="contact-row">
+                      <span className="contact-time">{iv.start.toFixed(1)} s</span>
+                      <span>
+                        {iv.tName} ↔ {iv.ctName}
+                      </span>
+                      <span className="meta">{(iv.end - iv.start).toFixed(1)} s</span>
+                    </div>
+                    <div className="contact-outcome" style={{ color: contactColor(iv) }}>
+                      {describeContact(iv)}
+                    </div>
                   </li>
                 ))}
                 {contactIvs.length > 15 && (

@@ -69,6 +69,12 @@ simulointiin ylhäältä päin nähtävällä kartalla.
   näkökartio (CS2:n vaaka-FOV 16:9-näytöllä), jonka seinät ja savut
   katkaisevat. Liikkuessa pelaaja katsoo kulkusuuntaan; pisteessä seistessä
   suunnan voi kääntää raahaamalla valitun pisteen kahvaa (esim. kulman pito)
+- Epäsymmetrinen kohtaamisanalyysi: jokaisesta kohtaamisesta kerrotaan, kumpi
+  sai toisen näkökenttäänsä ensin ja kuinka paljon aikaisemmin (siirtymähetket
+  tarkennetaan ~1 ms:n tarkkuuteen). Kartalla näkölinja on punainen, kun
+  pelaajat näkevät toisensa, joukkueen värinen nuoli, kun vain toinen näkee,
+  ja harmaa katkoviiva, kun kumpikaan ei katso toista kohti. Aikajanan
+  merkit värittyvät ensin nähneen joukkueen mukaan
 - Aikajana: toisto, pysäytys, kelaus ja toistonopeus (0.5×–4×)
 - Projektien tallennus selaimen localStorageen sekä vienti/tuonti JSON-tiedostoina
 
@@ -89,7 +95,8 @@ npm test
 ```
 
 Vitest-testit kattavat aikataulutuksen ja katsomissuunnan (`src/sim.test.ts`)
-sekä reitinhaun, näkölinjat ja näkökartiot (`src/pathfind.test.ts`).
+sekä reitinhaun, näkölinjat, näkökartiot ja epäsymmetriset kohtaamiset
+(`src/pathfind.test.ts`).
 
 ## Käyttö
 

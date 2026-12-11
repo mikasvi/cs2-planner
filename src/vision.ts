@@ -145,6 +145,22 @@ export function fovConesAt(
   return out;
 }
 
+/**
+ * Onko kohde katsojan näkökentässä (suunnan perusteella; näkölinja
+ * tarkistetaan erikseen)? Reunat lasketaan mukaan.
+ */
+export function inFieldOfView(
+  x: number, y: number, facing: number,
+  tx: number, ty: number,
+  fovDeg = FOV_DEGREES,
+): boolean {
+  if (tx === x && ty === y) return true;
+  const toTarget = Math.atan2(ty - y, tx - x);
+  // kulmaero välille [0, π]
+  const diff = Math.abs(((toTarget - facing + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+  return diff <= (fovDeg * Math.PI) / 360 + 1e-9;
+}
+
 export interface Contact {
   ctName: string;
   tName: string;
@@ -152,9 +168,16 @@ export interface Contact {
   ay: number;
   bx: number;
   by: number;
+  /** Onko T CT:n näkökentässä? */
+  ctSees: boolean;
+  /** Onko CT T:n näkökentässä? */
+  tSees: boolean;
 }
 
-/** CT–T-parit, joilla on näköyhteys ajanhetkellä `time`. */
+/**
+ * CT–T-parit, joilla on näköyhteys ajanhetkellä `time`, sekä tieto kumpi
+ * katsoo kumpaa kohti (näkökenttä huomioiden).
+ */
 export function contactsAt(
   players: Player[], time: number, map: MapDef, mask: Uint8Array,
 ): Contact[] {
@@ -170,7 +193,11 @@ export function contactsAt(
       const st = stateAt(t, time, map.unitsPerPixel);
       if (!st) continue;
       if (hasLineOfSight(mask, map.width, map.height, sc.x, sc.y, st.x, st.y, smokes)) {
-        out.push({ ctName: c.name, tName: t.name, ax: sc.x, ay: sc.y, bx: st.x, by: st.y });
+        out.push({
+          ctName: c.name, tName: t.name, ax: sc.x, ay: sc.y, bx: st.x, by: st.y,
+          ctSees: inFieldOfView(sc.x, sc.y, sc.facing, st.x, st.y),
+          tSees: inFieldOfView(st.x, st.y, st.facing, sc.x, sc.y),
+        });
       }
     }
   }
@@ -180,13 +207,39 @@ export function contactsAt(
 export interface ContactInterval {
   ctName: string;
   tName: string;
+  /** Näköyhteyden alku ja loppu (sekunteja). */
   start: number;
   end: number;
+  /** Hetki, jolloin T tulee ensimmäisen kerran CT:n näkökenttään; null = ei koskaan. */
+  ctSeesAt: number | null;
+  /** Hetki, jolloin CT tulee ensimmäisen kerran T:n näkökenttään; null = ei koskaan. */
+  tSeesAt: number | null;
+}
+
+/** Puolitushaun kierrokset siirtymähetken tarkentamiseen (askel / 2^n). */
+const REFINE_ITERATIONS = 8;
+/** Tätä pienempi ero tulkitaan samanaikaiseksi havainnoksi. */
+export const SIMULTANEOUS_SEC = 0.05;
+
+/**
+ * Tarkentaa hetken, jolloin `fn` muuttuu epätodesta todeksi välillä
+ * (lo, hi], kun fn(lo) = false ja fn(hi) = true.
+ */
+function refineRise(fn: (t: number) => boolean, lo: number, hi: number): number {
+  for (let i = 0; i < REFINE_ITERATIONS; i++) {
+    const mid = (lo + hi) / 2;
+    if (fn(mid)) hi = mid;
+    else lo = mid;
+  }
+  return hi;
 }
 
 /**
- * Kohtaamisvälit koko kierrokselle `step`-sekunnin näytteillä. Alle
- * askeleen mittaiset vilaukset voivat jäädä väliin.
+ * Kohtaamisvälit koko kierrokselle. Näköyhteys näytteistetään
+ * `step`-sekunnin välein ja siirtymähetket tarkennetaan puolitushaulla
+ * (~1 ms). Kunkin välin sisällä selvitetään, milloin kumpikin saa toisen
+ * näkökenttäänsä – eli kumpi näkee ensin ja kuinka paljon aikaisemmin.
+ * Alle askeleen mittaiset vilaukset voivat jäädä väliin.
  */
 export function contactIntervals(
   players: Player[], map: MapDef, mask: Uint8Array,
@@ -207,24 +260,87 @@ export function contactIntervals(
   const out: ContactInterval[] = [];
   for (const c of cts) {
     for (const t of ts) {
-      let open: number | null = null;
-      for (let time = 0; time <= duration + 1e-9; time += step) {
+      const sample = (time: number) => {
         const sc = stateAt(c, time, map.unitsPerPixel);
         const st = stateAt(t, time, map.unitsPerPixel);
-        const visible =
+        const los =
           !!sc && !!st &&
           hasLineOfSight(mask, map.width, map.height, sc.x, sc.y, st.x, st.y, smokesAt(time));
-        if (visible && open === null) open = time;
-        if (!visible && open !== null) {
-          out.push({ ctName: c.name, tName: t.name, start: open, end: time });
-          open = null;
+        return {
+          los,
+          ctSees: los && inFieldOfView(sc!.x, sc!.y, sc!.facing, st!.x, st!.y),
+          tSees: los && inFieldOfView(st!.x, st!.y, st!.facing, sc!.x, sc!.y),
+        };
+      };
+
+      /** Ensimmäinen hetki välillä [lo, hi], jolloin fn on tosi (fn(hi) = tosi). */
+      const firstTrue = (fn: (tt: number) => boolean, lo: number, hi: number) =>
+        fn(lo) ? lo : refineRise(fn, lo, hi);
+
+      let open: ContactInterval | null = null;
+      let prevTime = 0;
+      for (let time = 0; time <= duration + 1e-9; time += step) {
+        const s = sample(time);
+        if (s.los && !open) {
+          const start = time === 0 ? 0 : refineRise(tt => sample(tt).los, prevTime, time);
+          open = { ctName: c.name, tName: t.name, start, end: duration, ctSeesAt: null, tSeesAt: null };
         }
+        if (open) {
+          // ensimmäinen havainto kummallekin: edellisen näytteen (tai välin alun) ja tämän väliltä
+          const lo = Math.max(prevTime, open.start);
+          if (s.ctSees && open.ctSeesAt === null) {
+            open.ctSeesAt = firstTrue(tt => sample(tt).ctSees, lo, time);
+          }
+          if (s.tSees && open.tSeesAt === null) {
+            open.tSeesAt = firstTrue(tt => sample(tt).tSees, lo, time);
+          }
+          if (!s.los) {
+            open.end = refineRise(tt => !sample(tt).los, prevTime, time);
+            out.push(open);
+            open = null;
+          }
+        }
+        prevTime = time;
       }
-      if (open !== null) {
-        out.push({ ctName: c.name, tName: t.name, start: open, end: duration });
-      }
+      if (open) out.push(open);
     }
   }
   out.sort((a, b) => a.start - b.start);
   return out;
+}
+
+export type ContactOutcome =
+  | { kind: 'first'; team: 'CT' | 'T'; lead: number }
+  | { kind: 'unaware'; team: 'CT' | 'T' }
+  | { kind: 'simultaneous' }
+  | { kind: 'none' };
+
+/**
+ * Kohtaamisen tulos: kumpi näki ensin ja kuinka paljon aikaisemmin.
+ * 'unaware' = vain `team` näki toisen koko näköyhteyden aikana.
+ */
+export function contactOutcome(iv: ContactInterval): ContactOutcome {
+  const { ctSeesAt: ct, tSeesAt: t } = iv;
+  if (ct === null && t === null) return { kind: 'none' };
+  if (ct === null) return { kind: 'unaware', team: 'T' };
+  if (t === null) return { kind: 'unaware', team: 'CT' };
+  if (Math.abs(ct - t) < SIMULTANEOUS_SEC) return { kind: 'simultaneous' };
+  return ct < t ? { kind: 'first', team: 'CT', lead: t - ct } : { kind: 'first', team: 'T', lead: ct - t };
+}
+
+/** Kohtaamisen tulos lyhyenä tekstinä (lista ja aikajanan vihje). */
+export function describeContact(iv: ContactInterval): string {
+  const o = contactOutcome(iv);
+  const name = (team: 'CT' | 'T') => (team === 'CT' ? iv.ctName : iv.tName);
+  const other = (team: 'CT' | 'T') => (team === 'CT' ? iv.tName : iv.ctName);
+  switch (o.kind) {
+    case 'first':
+      return `${name(o.team)} näkee ensin (+${o.lead.toFixed(2)} s)`;
+    case 'unaware':
+      return `${name(o.team)} näkee, ${other(o.team)} ei huomaa`;
+    case 'simultaneous':
+      return 'Näkevät toisensa yhtä aikaa';
+    case 'none':
+      return 'Kumpikaan ei katso toista kohti';
+  }
 }

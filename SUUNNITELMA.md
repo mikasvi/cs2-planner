@@ -100,7 +100,8 @@ Kun tämä toimii luotettavasti, uudet ominaisuudet on helpompi lisätä.
       kulkusuunta, pisteessä seistessä raahattava kahva) ja ~106°:n
       näkökartio, jonka seinät ja savut katkaisevat. Kohtaamisanalyysi on
       vielä symmetrinen (360°)
-- [ ] **v0.20:** epäsymmetrinen kohtaamisanalyysi – kumpi näkee ensin ja
-      kuinka paljon aikaisemmin (FOV huomioiden)
+- [x] **v0.20:** epäsymmetrinen kohtaamisanalyysi – kumpi näkee ensin ja
+      kuinka paljon aikaisemmin (FOV huomioiden); siirtymät tarkennetaan
+      puolitushaulla, tulos kohtaamislistassa, aikajanalla ja kartalla
 - [ ] Yhteistyötila (usea käyttäjä suunnittelee samanaikaisesti; vaatii
       backendin)
