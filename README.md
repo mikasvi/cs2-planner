@@ -16,6 +16,8 @@ Finnish.
 - **Simulation:** movement timing per weapon and stance, a 2D grenade bounce
   model, line-of-sight analysis with smoke occlusion, per-player field of
   view, and sync triggers (wait until a teammate arrives or a smoke lands)
+- **Editing:** undo/redo, zoom and pan, map annotations (text, arrows,
+  areas, freehand) with optional visibility time windows
 - **How it was made:** a personal project, developed with Claude Code as an AI
   coding assistant. I chose the features and directed the work iteratively.
 - **Limitations:** the model is two-dimensional and ignores height differences
@@ -89,6 +91,10 @@ simulointiin ylhäältä päin nähtävällä kartalla.
 - Zoom (100–800 %) ja panorointi: hiiren rulla zoomaa kursorin kohtaan,
   karttaa raahataan tyhjästä kohdasta tai hiiren keskinäppäimellä;
   näppäimet + / − / 0 ja kartan kulman napit
+- Kartta-annotaatiot: teksti, nuoli, alue (ympyrä) ja vapaa kynäviiva
+  kuudella värillä. Merkinnän voi siirtää raahaamalla, poistaa Deletellä ja
+  rajata näkymään vain tiettynä aikavälinä (esim. "savu tähän" 10–20 s).
+  Merkinnät tallentuvat projektiin ja kuuluvat kumoamishistoriaan
 - Projektien tallennus selaimen localStorageen sekä vienti/tuonti JSON-tiedostoina
 
 ## Käynnistys
@@ -109,7 +115,8 @@ npm test
 
 Vitest-testit kattavat aikataulutuksen ja katsomissuunnan (`src/sim.test.ts`),
 synkronointiliipaisimet ketjuineen ja kehineen (`src/sync.test.ts`),
-kumoamishistorian (`src/history.test.ts`)
+kumoamishistorian (`src/history.test.ts`) ja kartta-annotaatiot
+(`src/annotations.test.ts`)
 sekä reitinhaun, näkölinjat, näkökartiot ja epäsymmetriset kohtaamiset
 (`src/pathfind.test.ts`).
 
@@ -139,6 +146,11 @@ sekä reitinhaun, näkölinjat, näkökartiot ja epäsymmetriset kohtaamiset
    - **Laske reitti:** manuaalisen piirron sijaan voit painaa "Laske reitti" ja
      klikata määränpään; reitti viimeisestä pisteestä sinne lasketaan
      automaattisesti seiniä kiertäen (A*-haku seinämaskin päällä).
+   - **Merkinnät:** sivupalkin Merkinnät-osiosta valitaan työkalu (Teksti,
+     Nuoli, Alue, Kynä) ja väri, ja piirretään kartalle: teksti klikkaamalla,
+     muut raahaamalla. Tekstiä muokataan listassa. Valintatilassa merkintää
+     voi siirtää raahaamalla, ja värinapista vaihtuu valitun merkinnän väri.
+     "näkyy … – … s" rajaa merkinnän aikavälille (tyhjä = aina).
 5. Lisää heitto painamalla utility-nappia (Savu/Molotov/Flash/HE) ja klikkaamalla
    kartalta. Heittotapa-valikossa on kaksi vaihtoehtoa, ja heiton poistat pisteen
    rivin ✕-napista.

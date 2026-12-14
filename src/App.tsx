@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MapCanvas } from './components/MapCanvas';
 import { Timeline, contactColor } from './components/Timeline';
 import { TriggerEditor } from './components/TriggerEditor';
@@ -14,8 +14,9 @@ import {
   saveProject,
 } from './storage';
 import { resolveTriggers, triggerKey } from './sync';
-import { useHistory } from './history';
-import { Mode, MoveModeId, Player, SyncTrigger, Team, UtilityThrow, UtilityType, WeaponId } from './types';
+import { CommitOptions, Updater, useHistory } from './history';
+import { ANNOTATION_COLORS, ANNOTATION_TOOLS, translateAnnotation } from './annotations';
+import { Annotation, AnnotationKind, Mode, MoveModeId, Player, SyncTrigger, Team, UtilityThrow, UtilityType, WeaponId } from './types';
 import {
   buildWallMask,
   contactIntervals,
@@ -43,6 +44,13 @@ type ThrowMethod = 'autoRunThrow' | 'manual';
 const ROUND_TIME = 115;
 
 let idCounter = 0;
+/** Tyhjä numerokenttä = undefined (raja puuttuu). */
+function parseOptional(v: string): number | undefined {
+  if (v.trim() === '') return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(0, n) : undefined;
+}
+
 function newId(): string {
   return `p${Date.now().toString(36)}_${idCounter++}`;
 }
@@ -57,12 +65,31 @@ function aimDegrees(angle: number): number {
   return ((((deg + 180) % 360) + 360) % 360) - 180;
 }
 
+/** Kumoamishistorian kattama suunnitelma. */
+interface PlanDoc {
+  players: Player[];
+  annotations: Annotation[];
+}
+const EMPTY_DOC: PlanDoc = { players: [], annotations: [] };
+
 export default function App() {
   const [mapId, setMapId] = useState(MAPS[0].id);
-  // pelaajat ja reitit kumoamishistorian kanssa (Ctrl+Z / Ctrl+Y)
-  const history = useHistory<Player[]>([]);
-  const players = history.value;
-  const setPlayers = history.set;
+  // pelaajat, reitit ja annotaatiot kumoamishistorian kanssa (Ctrl+Z / Ctrl+Y)
+  const history = useHistory<PlanDoc>(EMPTY_DOC);
+  const { players, annotations } = history.value;
+  const commitDoc = history.set;
+  const setPlayers = useCallback(
+    (u: Updater<Player[]>, opts?: CommitOptions) =>
+      commitDoc(d => ({ ...d, players: typeof u === 'function' ? u(d.players) : u }), opts),
+    [commitDoc],
+  );
+  const setAnnotations = useCallback(
+    (u: Updater<Annotation[]>, opts?: CommitOptions) =>
+      commitDoc(d => ({ ...d, annotations: typeof u === 'function' ? u(d.annotations) : u }), opts),
+    [commitDoc],
+  );
+  const [selectedAnnId, setSelectedAnnId] = useState<string | null>(null);
+  const [annColor, setAnnColor] = useState(ANNOTATION_COLORS[0]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>({ kind: 'select' });
   const [time, setTime] = useState(0);
@@ -227,6 +254,12 @@ export default function App() {
       // tekstikentissä selaimen oma kumoa toimii normaalisti
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedAnnId) {
+        e.preventDefault();
+        setAnnotations(as => as.filter(a => a.id !== selectedAnnId));
+        setSelectedAnnId(null);
+        return;
+      }
       if (!(e.ctrlKey || e.metaKey)) return;
       const key = e.key.toLowerCase();
       if (key === 'z' && !e.shiftKey) {
@@ -239,7 +272,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [history.undo, history.redo]);
+  }, [history.undo, history.redo, selectedAnnId, setAnnotations]);
 
   function nextName(team: Team): string {
     const count = players.filter(p => p.team === team).length + 1;
@@ -465,7 +498,7 @@ export default function App() {
     return true;
   }
 
-  function handleMapClick(x: number, y: number, hitPlayerId: string | null) {
+  function handleMapClick(x: number, y: number, hitPlayerId: string | null, hitAnnotationId: string | null = null) {
     if (mode.kind === 'addPlayer') {
       const p: Player = {
         id: newId(),
@@ -520,9 +553,30 @@ export default function App() {
       setSelectedWpIndex(null);
       setMode({ kind: 'route' });
     } else {
+      // pelaaja on annotaation päällä, joten se valitaan ensin
       setSelectedId(hitPlayerId);
       setSelectedWpIndex(null);
+      setSelectedAnnId(hitPlayerId ? null : hitAnnotationId);
     }
+  }
+
+  function addAnnotation(a: Omit<Annotation, 'id'>) {
+    const created: Annotation = { ...a, id: newId() };
+    setAnnotations(as => [...as, created]);
+    setSelectedAnnId(created.id);
+    setSelectedId(null);
+  }
+
+  function updateAnnotation(id: string, patch: Partial<Annotation>, mergeKey?: string) {
+    setAnnotations(
+      as => as.map(a => (a.id === id ? { ...a, ...patch } : a)),
+      mergeKey ? { mergeKey: `ann:${id}:${mergeKey}` } : undefined,
+    );
+  }
+
+  function removeAnnotation(id: string) {
+    setAnnotations(as => as.filter(a => a.id !== id));
+    if (selectedAnnId === id) setSelectedAnnId(null);
   }
 
   function removeUtility(wpIndex: number) {
@@ -694,7 +748,8 @@ export default function App() {
       return;
     }
     setMapId(id);
-    history.reset([]);
+    history.reset(EMPTY_DOC);
+    setSelectedAnnId(null);
     setSelectedId(null);
     setMode({ kind: 'select' });
     setTime(0);
@@ -704,14 +759,15 @@ export default function App() {
   function handleSave() {
     const name = projectName.trim();
     if (!name) return;
-    saveProject({ name, mapId, players });
+    saveProject({ name, mapId, players, annotations });
     setSavedNames(listProjects());
     setLoadName(name);
   }
 
-  function applyProject(p: { name: string; mapId: string; players: Player[] }) {
+  function applyProject(p: { name: string; mapId: string; players: Player[]; annotations?: Annotation[] }) {
     setMapId(MAPS.some(m => m.id === p.mapId) ? p.mapId : MAPS[0].id);
-    history.reset(p.players);
+    history.reset({ players: p.players, annotations: p.annotations ?? [] });
+    setSelectedAnnId(null);
     setProjectName(p.name);
     setSelectedId(null);
     setMode({ kind: 'select' });
@@ -759,7 +815,9 @@ export default function App() {
   }
 
   const modeHint =
-    mode.kind === 'addPlayer'
+    mode.kind === 'annotate'
+      ? `${ANNOTATION_TOOLS[mode.tool].label}: ${ANNOTATION_TOOLS[mode.tool].hint}. Esc lopettaa.`
+      : mode.kind === 'addPlayer'
       ? `Klikkaa karttaa sijoittaaksesi ${mode.team}-pelaajan.`
       : mode.kind === 'route'
         ? 'Klikkaa karttaa lisätäksesi reittipisteitä. Oikea klikkaus poistaa viimeisimmän, Esc lopettaa.'
@@ -811,7 +869,7 @@ export default function App() {
           </select>
           <button className="btn" onClick={handleLoad} disabled={!loadName}>Avaa</button>
           <button className="btn" onClick={handleDelete} disabled={!loadName}>Poista</button>
-          <button className="btn" onClick={() => exportProject({ name: projectName, mapId, players })}>
+          <button className="btn" onClick={() => exportProject({ name: projectName, mapId, players, annotations })}>
             Vie JSON
           </button>
           <button className="btn" onClick={() => importRef.current?.click()}>Tuo JSON</button>
@@ -939,6 +997,116 @@ export default function App() {
               ))}
             </ul>
             {players.length === 0 && <p className="hint">Ei pelaajia. Lisää pelaaja yllä olevista napeista.</p>}
+          </section>
+
+          <section>
+            <h2>Merkinnät</h2>
+            <div className="btn-row">
+              {(Object.keys(ANNOTATION_TOOLS) as AnnotationKind[]).map(tool => (
+                <button
+                  key={tool}
+                  className={`btn${mode.kind === 'annotate' && mode.tool === tool ? ' active' : ''}`}
+                  title={ANNOTATION_TOOLS[tool].hint}
+                  onClick={() =>
+                    setMode(mode.kind === 'annotate' && mode.tool === tool ? { kind: 'select' } : { kind: 'annotate', tool })
+                  }
+                >
+                  {ANNOTATION_TOOLS[tool].label}
+                </button>
+              ))}
+            </div>
+            <div className="color-row" role="radiogroup" aria-label="Merkinnän väri">
+              {ANNOTATION_COLORS.map(c => (
+                <button
+                  key={c}
+                  role="radio"
+                  aria-checked={annColor === c}
+                  aria-label={`Väri ${c}`}
+                  className={`color-swatch${annColor === c ? ' selected' : ''}`}
+                  style={{ background: c }}
+                  onClick={() => {
+                    setAnnColor(c);
+                    // piirtotilassa väri koskee seuraavaa merkintää; valintatilassa
+                    // se vaihtaa myös valitun merkinnän värin
+                    if (selectedAnnId && mode.kind !== 'annotate') updateAnnotation(selectedAnnId, { color: c });
+                  }}
+                />
+              ))}
+            </div>
+            {annotations.length > 0 && (
+              <ul className="ann-list">
+                {annotations.map(a => (
+                  <li
+                    key={a.id}
+                    className={a.id === selectedAnnId ? 'selected' : ''}
+                    onClick={() => {
+                      setSelectedAnnId(a.id);
+                      setSelectedId(null);
+                    }}
+                  >
+                    <div className="ann-main">
+                      <span className="util-dot" style={{ background: a.color }} />
+                      {a.kind === 'text' ? (
+                        <input
+                          className="ann-text"
+                          value={a.text ?? ''}
+                          autoFocus={a.id === selectedAnnId && a.text === 'Teksti'}
+                          onFocus={e => e.target.select()}
+                          onChange={e => updateAnnotation(a.id, { text: e.target.value }, 'text')}
+                        />
+                      ) : (
+                        <span className="ann-kind">{ANNOTATION_TOOLS[a.kind].label}</span>
+                      )}
+                      <button
+                        className="btn-del"
+                        title="Poista merkintä (Delete)"
+                        onClick={e => {
+                          e.stopPropagation();
+                          removeAnnotation(a.id);
+                        }}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <div className="ann-time" title="Näkyvyysaikaväli: tyhjä = kierroksen alusta / loppuun">
+                      näkyy{' '}
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        placeholder="alku"
+                        value={a.from ?? ''}
+                        onChange={e => updateAnnotation(a.id, { from: parseOptional(e.target.value) }, 'from')}
+                      />
+                      –
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        placeholder="loppu"
+                        value={a.to ?? ''}
+                        onChange={e => updateAnnotation(a.id, { to: parseOptional(e.target.value) }, 'to')}
+                      />{' '}
+                      s
+                      <button
+                        className="btn-link"
+                        title="Näytä vain nykyhetkestä eteenpäin"
+                        onClick={e => {
+                          e.stopPropagation();
+                          updateAnnotation(a.id, { from: Math.round(time * 10) / 10 });
+                        }}
+                      >
+                        alkaa nyt
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="hint">
+              Valitse työkalu ja piirrä kartalle. Valintatilassa merkintää voi siirtää raahaamalla;
+              Delete poistaa valitun. Aikavälin ulkopuolella merkintä on piilossa.
+            </p>
           </section>
 
           {selected && (
@@ -1197,6 +1365,15 @@ export default function App() {
         <MapCanvas
           map={map}
           players={simPlayers}
+          annotations={annotations}
+          selectedAnnotationId={selectedAnnId}
+          annotationColor={annColor}
+          onAnnotationCreate={addAnnotation}
+          onAnnotationMove={(id, dx, dy) => {
+            setAnnotations(as => as.map(a => (a.id === id ? translateAnnotation(a, dx, dy) : a)));
+            setSelectedAnnId(id);
+            setSelectedId(null);
+          }}
           selectedId={selectedId}
           time={time}
           mode={mode}

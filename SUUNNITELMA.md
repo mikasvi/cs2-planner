@@ -109,5 +109,8 @@ Kun tämä toimii luotettavasti, uudet ominaisuudet on helpompi lisätä.
 - [x] **v0.22:** kumoa / tee uudelleen (Ctrl+Z / Ctrl+Y, 200 askelta,
       saman kentän kirjoitus yhdistetään) sekä zoom ja panorointi (rulla
       kursorin kohtaan, raahaus, + / − / 0)
+- [x] **v0.23:** kartta-annotaatiot – teksti, nuoli, alue ja kynä, värit,
+      siirto raahaamalla, Delete, näkyvyysaikaväli; tallentuvat projektiin
+      ja kuuluvat kumoamishistoriaan
 - [ ] Yhteistyötila (usea käyttäjä suunnittelee samanaikaisesti; vaatii
       backendin)

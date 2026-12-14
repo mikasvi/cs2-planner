@@ -4,7 +4,8 @@ const KEY = 'cs2planner:projects';
 
 /**
  * Täydentää vanhassa muodossa tallennetut projektit: ennen v0.2:ta
- * pelaajilla ei ollut asetta eikä reittipisteillä liikkumistapaa.
+ * pelaajilla ei ollut asetta eikä reittipisteillä liikkumistapaa, ennen
+ * v0.23:a projekteissa ei ollut annotaatioita.
  */
 export function normalizeProject(p: Project): Project {
   return {
@@ -14,6 +15,7 @@ export function normalizeProject(p: Project): Project {
       weapon: pl.weapon ?? (pl.team === 'CT' ? 'm4' : 'ak'),
       waypoints: pl.waypoints.map(wp => ({ ...wp, wait: wp.wait ?? 0, move: wp.move ?? 'run' })),
     })),
+    annotations: Array.isArray(p.annotations) ? p.annotations : [],
   };
 }
 

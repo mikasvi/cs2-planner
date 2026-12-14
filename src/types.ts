@@ -69,10 +69,32 @@ export interface Player {
   waypoints: Waypoint[];
 }
 
+export type AnnotationKind = 'text' | 'arrow' | 'circle' | 'pen';
+
+/**
+ * Kartalle piirretty merkintä (karttapikselikoordinaatit).
+ * - text: points[0] = tekstin keskikohta
+ * - arrow: points[0] → points[1]
+ * - circle: points[0] = keskipiste, points[1] = kehän piste (säde)
+ * - pen: vapaa viiva pisteinä
+ */
+export interface Annotation {
+  id: string;
+  kind: AnnotationKind;
+  color: string;
+  points: { x: number; y: number }[];
+  text?: string;
+  /** Näkyvyysaikaväli sekunteina; puuttuva raja = kierroksen alusta / loppuun. */
+  from?: number;
+  to?: number;
+}
+
 export interface Project {
   name: string;
   mapId: string;
   players: Player[];
+  /** Puuttuu ennen v0.23:a tallennetuista projekteista. */
+  annotations?: Annotation[];
 }
 
 /** Kartta on pelistä purettu tutkakuva; koordinaatisto = kuvan pikselit. */
@@ -99,4 +121,6 @@ export type Mode =
   // laske reitti klikattuun kohtaan (ilman heittoa)
   | { kind: 'autoRoute' }
   // klikkaa kohde: nopein reitti + heittopaikka, josta utility päätyy perille
-  | { kind: 'autoRunThrow'; utility: UtilityType };
+  | { kind: 'autoRunThrow'; utility: UtilityType }
+  // kartta-annotaation piirto valitulla työkalulla
+  | { kind: 'annotate'; tool: AnnotationKind };

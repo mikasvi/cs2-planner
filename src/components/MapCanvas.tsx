@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FOOTSTEP_AUDIBLE_UNITS, UTILITIES, stateAt, utilityEvents, waypointFacing } from '../sim';
 import { bouncePositionAt } from '../bounce';
-import { MapDef, Mode, Player, SyncTrigger, Team } from '../types';
+import { Annotation, MapDef, Mode, Player, SyncTrigger, Team } from '../types';
+import {
+  annotationAt,
+  annotationVisibleAt,
+  appendPenPoint,
+  isMeaningfulShape,
+  translateAnnotation,
+} from '../annotations';
 import { Contact, FovCone } from '../vision';
 
 const TEAM_COLOR: Record<Team, string> = { CT: '#5aa2e8', T: '#e8b34b' };
@@ -32,7 +39,14 @@ interface Props {
   /** Näkökartiot nykyhetkellä; tyhjä = ei piirretä. */
   fovCones: FovCone[];
   demoPlayers: DemoPlayer[];
-  onMapClick: (x: number, y: number, hitPlayerId: string | null) => void;
+  /** Kartta-annotaatiot ja valittu annotaatio. */
+  annotations: Annotation[];
+  selectedAnnotationId: string | null;
+  /** Uuden annotaation väri piirtotilassa. */
+  annotationColor: string;
+  onAnnotationCreate: (a: Omit<Annotation, 'id'>) => void;
+  onAnnotationMove: (id: string, dx: number, dy: number) => void;
+  onMapClick: (x: number, y: number, hitPlayerId: string | null, hitAnnotationId: string | null) => void;
   onMapRightClick: () => void;
   onWaypointMove: (playerId: string, wpIndex: number, x: number, y: number) => void;
   /** Katsomissuunnan raahaus: `final` = false esikatselu, true = hiiri vapautettu. */
@@ -49,6 +63,90 @@ function triggerSource(t: SyncTrigger | undefined, players: Player[]): { x: numb
   if (!wp) return null;
   if (t.kind === 'arrive') return wp;
   return wp.utility ? { x: wp.utility.x, y: wp.utility.y } : null;
+}
+
+/** Annotaatiotekstin koko ruutupikseleinä. */
+const ANN_FONT_PX = 15;
+
+/**
+ * Piirtää annotaation. `halo` = valintakorostus (leveämpi valkoinen
+ * ääriviiva), joka piirretään ennen varsinaista muotoa.
+ */
+function drawAnnotation(
+  ctx: CanvasRenderingContext2D, a: Omit<Annotation, 'id'>, px: (n: number) => number, halo: boolean,
+) {
+  const p = a.points;
+  const color = halo ? 'rgba(255, 255, 255, 0.55)' : a.color;
+  const extra = halo ? px(4) : 0;
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  switch (a.kind) {
+    case 'text': {
+      ctx.font = `700 ${px(ANN_FONT_PX)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const text = a.text || ' ';
+      if (halo) {
+        const w = ctx.measureText(text).width;
+        ctx.lineWidth = px(1.5);
+        ctx.setLineDash([px(3), px(3)]);
+        ctx.strokeRect(p[0].x - w / 2 - px(5), p[0].y - px(ANN_FONT_PX / 2 + 4), w + px(10), px(ANN_FONT_PX + 8));
+        ctx.setLineDash([]);
+        break;
+      }
+      ctx.lineWidth = px(3.5);
+      ctx.strokeStyle = 'rgba(13, 15, 20, 0.9)';
+      ctx.strokeText(text, p[0].x, p[0].y);
+      ctx.fillText(text, p[0].x, p[0].y);
+      break;
+    }
+    case 'arrow': {
+      if (p.length < 2) break;
+      const [a0, a1] = p;
+      const ang = Math.atan2(a1.y - a0.y, a1.x - a0.x);
+      const head = px(14);
+      ctx.lineWidth = px(3) + extra;
+      ctx.beginPath();
+      ctx.moveTo(a0.x, a0.y);
+      // varsi päättyy kärjen tyveen, ettei pyöreä pää näy kärjen läpi
+      ctx.lineTo(a1.x - Math.cos(ang) * head * 0.6, a1.y - Math.sin(ang) * head * 0.6);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(a1.x + Math.cos(ang) * extra, a1.y + Math.sin(ang) * extra);
+      ctx.lineTo(a1.x - Math.cos(ang - 0.45) * (head + extra), a1.y - Math.sin(ang - 0.45) * (head + extra));
+      ctx.lineTo(a1.x - Math.cos(ang + 0.45) * (head + extra), a1.y - Math.sin(ang + 0.45) * (head + extra));
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+    case 'circle': {
+      if (p.length < 2) break;
+      const r = Math.hypot(p[1].x - p[0].x, p[1].y - p[0].y);
+      ctx.beginPath();
+      ctx.arc(p[0].x, p[0].y, r, 0, Math.PI * 2);
+      if (!halo) {
+        ctx.globalAlpha *= 0.18;
+        ctx.fill();
+        ctx.globalAlpha /= 0.18;
+      }
+      ctx.lineWidth = px(2.5) + extra;
+      ctx.stroke();
+      break;
+    }
+    case 'pen': {
+      if (p.length < 2) break;
+      ctx.lineWidth = px(3) + extra;
+      ctx.beginPath();
+      ctx.moveTo(p[0].x, p[0].y);
+      for (let i = 1; i < p.length; i++) ctx.lineTo(p[i].x, p[i].y);
+      ctx.stroke();
+      break;
+    }
+  }
+  ctx.lineCap = 'butt';
+  ctx.lineJoin = 'miter';
 }
 
 interface View {
@@ -76,7 +174,7 @@ function clampView(map: MapDef, v: View): View {
   };
 }
 
-export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadius, selectedWpIndex, mapImage, contacts, fovCones, demoPlayers, onMapClick, onMapRightClick, onWaypointMove, onWaypointAim }: Props) {
+export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadius, selectedWpIndex, mapImage, contacts, fovCones, demoPlayers, annotations, selectedAnnotationId, annotationColor, onAnnotationCreate, onAnnotationMove, onMapClick, onMapRightClick, onWaypointMove, onWaypointAim }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -86,6 +184,9 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
   const [aimDrag, setAimDrag] = useState<{ wpIndex: number; angle: number } | null>(null);
   const grabbedRef = useRef(false);
   const [hoverGrab, setHoverGrab] = useState(false);
+  // keskeneräinen annotaatio piirtotilassa ja raahattavan annotaation siirtymä
+  const [draft, setDraft] = useState<Omit<Annotation, 'id'> | null>(null);
+  const [annDrag, setAnnDrag] = useState<{ id: string; dx: number; dy: number } | null>(null);
 
   useEffect(() => {
     const el = wrapRef.current!;
@@ -481,6 +582,22 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
     }
     ctx.globalAlpha = 1;
 
+    // kartta-annotaatiot (pelaajien alla); aikavälin ulkopuoliset näkyvät vain valittuina, haaleina
+    for (const a of annotations) {
+      const visible = annotationVisibleAt(a, time);
+      const isSel = a.id === selectedAnnotationId;
+      if (!visible && !isSel) continue;
+      const shown = annDrag && annDrag.id === a.id ? translateAnnotation(a, annDrag.dx, annDrag.dy) : a;
+      ctx.globalAlpha = visible ? 1 : 0.35;
+      if (isSel) drawAnnotation(ctx, shown, px, true);
+      drawAnnotation(ctx, shown, px, false);
+    }
+    if (draft) {
+      ctx.globalAlpha = 0.85;
+      drawAnnotation(ctx, draft, px, false);
+    }
+    ctx.globalAlpha = 1;
+
     // pelaajat ajanhetkellä `time`
     for (const p of players) {
       const pos = stateAt(p, time, map.unitsPerPixel);
@@ -558,7 +675,7 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
     }
 
     ctx.restore();
-  }, [map, players, selectedId, time, size, scale, ox, oy, dpr, mapImage, showSoundRadius, selectedWpIndex, contacts, fovCones, demoPlayers, dragPos, aimDrag, mode]);
+  }, [map, players, selectedId, time, size, scale, ox, oy, dpr, mapImage, showSoundRadius, selectedWpIndex, contacts, fovCones, demoPlayers, dragPos, aimDrag, mode, annotations, selectedAnnotationId, draft, annDrag]);
 
   function toMapCoords(e: { clientX: number; clientY: number }): { x: number; y: number } {
     const rect = canvasRef.current!.getBoundingClientRect();
@@ -620,6 +737,69 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
     window.addEventListener('mouseup', onUp);
   }
 
+  /** Näkyvä annotaatio kohdassa (x, y); toleranssit ruutupikseleinä. */
+  function annotationHit(x: number, y: number): Annotation | null {
+    return annotationAt(annotations, x, y, time, 6 / scale, ANN_FONT_PX * 0.6 / scale, (ANN_FONT_PX + 6) / scale);
+  }
+
+  /** Piirtää uuden annotaation raahaamalla (nuoli, alue, kynä). */
+  function startDraw(e: React.MouseEvent, tool: 'arrow' | 'circle' | 'pen') {
+    e.preventDefault();
+    const start = toMapCoords(e);
+    let points = [start, start];
+    if (tool === 'pen') points = [start];
+    const base = { kind: tool, color: annotationColor };
+    setDraft({ ...base, points });
+    grabbedRef.current = true; // piirtoa seuraava click ei tee mitään
+    const onMove = (ev: MouseEvent) => {
+      const p = toMapCoords(ev);
+      points = tool === 'pen' ? appendPenPoint(points, p.x, p.y, 2 / scale) : [start, p];
+      setDraft({ ...base, points });
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      setDraft(null);
+      if (isMeaningfulShape(tool, points, 6 / scale)) onAnnotationCreate({ ...base, points });
+      setTimeout(() => {
+        grabbedRef.current = false;
+      }, 0);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }
+
+  /** Siirtää annotaatiota raahaamalla; pelkkä klikkaus valitsee sen (handleClick). */
+  function startAnnotationDrag(e: React.MouseEvent, a: Annotation) {
+    e.preventDefault();
+    const start = toMapCoords(e);
+    let moved = false;
+    let dx = 0;
+    let dy = 0;
+    const onMove = (ev: MouseEvent) => {
+      const p = toMapCoords(ev);
+      dx = p.x - start.x;
+      dy = p.y - start.y;
+      if (!moved && Math.hypot(dx, dy) * scale < PAN_THRESHOLD_PX) return;
+      if (!moved) {
+        moved = true;
+        grabbedRef.current = true;
+      }
+      setAnnDrag({ id: a.id, dx, dy });
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      setAnnDrag(null);
+      if (moved) onAnnotationMove(a.id, dx, dy);
+      setTimeout(() => {
+        grabbedRef.current = false;
+      }, 0);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }
+
   function handleMouseDown(e: React.MouseEvent) {
     if (e.button === 1) {
       e.preventDefault(); // estää selaimen automaattivierityksen
@@ -627,8 +807,16 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
       return;
     }
     if (e.button !== 0) return;
+    if (mode.kind === 'annotate') {
+      // teksti lisätään klikkauksella (handleClick), muut muodot raahaamalla
+      if (mode.tool !== 'text') startDraw(e, mode.tool);
+      return;
+    }
     if (!canDrag || !selectedId) {
-      startPan(e, false);
+      const at = toMapCoords(e);
+      const hitAnn = mode.kind === 'select' ? annotationHit(at.x, at.y) : null;
+      if (hitAnn) startAnnotationDrag(e, hitAnn);
+      else startPan(e, false);
       return;
     }
     const start = toMapCoords(e);
@@ -641,7 +829,9 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
     }
     const idx = waypointAt(start.x, start.y);
     if (idx === null) {
-      startPan(e, false);
+      const hitAnn = mode.kind === 'select' ? annotationHit(start.x, start.y) : null;
+      if (hitAnn) startAnnotationDrag(e, hitAnn);
+      else startPan(e, false);
       return;
     }
     e.preventDefault();
@@ -683,7 +873,8 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
     if (grabbedRef.current) return;
     const { x, y } = toMapCoords(e);
     const over =
-      canDrag && selectedId != null && (aimHandleAt(x, y) !== null || waypointAt(x, y) !== null);
+      (canDrag && selectedId != null && (aimHandleAt(x, y) !== null || waypointAt(x, y) !== null)) ||
+      (mode.kind === 'select' && annotationHit(x, y) !== null);
     if (over !== hoverGrab) setHoverGrab(over);
   }
 
@@ -694,6 +885,12 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
     }
     const { x, y } = toMapCoords(e);
     if (x < 0 || y < 0 || x > map.width || y > map.height) return;
+    if (mode.kind === 'annotate') {
+      if (mode.tool === 'text') {
+        onAnnotationCreate({ kind: 'text', color: annotationColor, points: [{ x, y }], text: 'Teksti' });
+      }
+      return;
+    }
 
     const hitRadius = (PLAYER_RADIUS + 5) / scale;
     let hit: string | null = null;
@@ -703,7 +900,7 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
         hit = p.id;
       }
     }
-    onMapClick(x, y, hit);
+    onMapClick(x, y, hit, hit ? null : annotationHit(x, y)?.id ?? null);
   }
 
   const cursor = dragPos || aimDrag || panningCursor ? 'grabbing' : hoverGrab ? 'grab' : mode.kind === 'select' ? 'default' : 'crosshair';
