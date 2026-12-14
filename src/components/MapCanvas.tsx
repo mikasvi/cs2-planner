@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { FOOTSTEP_AUDIBLE_UNITS, UTILITIES, stateAt, utilityEvents, waypointFacing } from '../sim';
 import { bouncePositionAt } from '../bounce';
 import { MapDef, Mode, Player, SyncTrigger, Team } from '../types';
@@ -51,6 +51,31 @@ function triggerSource(t: SyncTrigger | undefined, players: Player[]): { x: numb
   return wp.utility ? { x: wp.utility.x, y: wp.utility.y } : null;
 }
 
+interface View {
+  zoom: number;
+  cx: number;
+  cy: number;
+}
+
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 8;
+const ZOOM_STEP = 1.4;
+/** Vasemman napin raahaus muuttuu panoroinniksi vasta tämän liikkeen jälkeen. */
+const PAN_THRESHOLD_PX = 4;
+
+const fitView = (map: MapDef): View => ({ zoom: 1, cx: map.width / 2, cy: map.height / 2 });
+const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+
+/** Näkymän keskipiste pysyy kartan sisällä; täysin loitonnettuna kartta keskitetään. */
+function clampView(map: MapDef, v: View): View {
+  if (v.zoom <= MIN_ZOOM + 1e-9) return fitView(map);
+  return {
+    zoom: v.zoom,
+    cx: Math.min(map.width, Math.max(0, v.cx)),
+    cy: Math.min(map.height, Math.max(0, v.cy)),
+  };
+}
+
 export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadius, selectedWpIndex, mapImage, contacts, fovCones, demoPlayers, onMapClick, onMapRightClick, onWaypointMove, onWaypointAim }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -71,10 +96,99 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
     return () => ro.disconnect();
   }, []);
 
+  // näkymä: zoom-kerroin ja näkymän keskipiste karttapikseleinä
+  const [view, setView] = useState<View>(() => fitView(map));
+  useEffect(() => setView(fitView(map)), [map]);
+
   const dpr = window.devicePixelRatio || 1;
-  const scale = Math.min(size.w / map.width, size.h / map.height) || 1;
-  const ox = (size.w - map.width * scale) / 2;
-  const oy = (size.h - map.height * scale) / 2;
+  const fitScale = Math.min(size.w / map.width, size.h / map.height) || 1;
+  const scale = fitScale * view.zoom;
+  const ox = size.w / 2 - view.cx * scale;
+  const oy = size.h / 2 - view.cy * scale;
+
+  // tapahtumankäsittelijät (wheel, panorointi) lukevat aina tuoreimmat arvot
+  const geomRef = useRef({ fitScale, size, map });
+  geomRef.current = { fitScale, size, map };
+
+  /** Zoomaa kertoimella `factor` niin, että ruudun piste (sx, sy) pysyy paikallaan. */
+  const zoomAt = useCallback((factor: number, sx?: number, sy?: number) => {
+    setView(v => {
+      const { fitScale: fs, size: sz, map: m } = geomRef.current;
+      const zoom = clampZoom(v.zoom * factor);
+      if (zoom === v.zoom) return v;
+      const px0 = sx ?? sz.w / 2;
+      const py0 = sy ?? sz.h / 2;
+      const s0 = fs * v.zoom;
+      const s1 = fs * zoom;
+      // kartan piste kursorin alla ennen zoomausta
+      const mx = v.cx + (px0 - sz.w / 2) / s0;
+      const my = v.cy + (py0 - sz.h / 2) / s0;
+      return clampView(m, { zoom, cx: mx - (px0 - sz.w / 2) / s1, cy: my - (py0 - sz.h / 2) / s1 });
+    });
+  }, []);
+
+  // hiiren rulla: tarvitaan ei-passiivinen kuuntelija, jotta sivu ei vierity
+  useEffect(() => {
+    const canvas = canvasRef.current!;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+      zoomAt(Math.pow(1.0015, -dy), e.clientX - rect.left, e.clientY - rect.top);
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheel);
+  }, [zoomAt]);
+
+  // näppäimet: + / - zoomaa, 0 sovittaa kartan näkymään
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === '+' || e.key === '=') zoomAt(ZOOM_STEP);
+      else if (e.key === '-') zoomAt(1 / ZOOM_STEP);
+      else if (e.key === '0') setView(fitView(geomRef.current.map));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [zoomAt]);
+
+  /**
+   * Panorointi: raahaa karttaa. Hiiren keskinäppäin panoroi heti; vasen
+   * vasta kun hiiri on liikkunut kynnyksen verran (pelkkä klikkaus toimii
+   * edelleen normaalisti, esim. lisää reittipisteen).
+   */
+  function startPan(e: React.MouseEvent, immediate: boolean) {
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const start = view;
+    let panning = immediate;
+    if (immediate) setPanningCursor(true);
+    const onMove = (ev: MouseEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!panning && Math.hypot(dx, dy) < PAN_THRESHOLD_PX) return;
+      if (!panning) {
+        panning = true;
+        grabbedRef.current = true; // niellään raahausta seuraava click
+        setPanningCursor(true);
+      }
+      const s = geomRef.current.fitScale * start.zoom;
+      setView(clampView(geomRef.current.map, { zoom: start.zoom, cx: start.cx - dx / s, cy: start.cy - dy / s }));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      setPanningCursor(false);
+      setTimeout(() => {
+        grabbedRef.current = false;
+      }, 0);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }
+  const [panningCursor, setPanningCursor] = useState(false);
 
   const canDrag = mode.kind === 'select' || mode.kind === 'route';
 
@@ -507,7 +621,16 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
   }
 
   function handleMouseDown(e: React.MouseEvent) {
-    if (e.button !== 0 || !canDrag || !selectedId) return;
+    if (e.button === 1) {
+      e.preventDefault(); // estää selaimen automaattivierityksen
+      startPan(e, true);
+      return;
+    }
+    if (e.button !== 0) return;
+    if (!canDrag || !selectedId) {
+      startPan(e, false);
+      return;
+    }
     const start = toMapCoords(e);
     // kahva on pisteen päällä piirretty, joten se tarkistetaan ensin
     const aimIdx = aimHandleAt(start.x, start.y);
@@ -517,7 +640,10 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
       return;
     }
     const idx = waypointAt(start.x, start.y);
-    if (idx === null) return;
+    if (idx === null) {
+      startPan(e, false);
+      return;
+    }
     e.preventDefault();
     grabbedRef.current = true; // niellään mouseupia seuraava click, ettei lisätä pistettä
     let moved = false;
@@ -580,7 +706,7 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
     onMapClick(x, y, hit);
   }
 
-  const cursor = dragPos || aimDrag ? 'grabbing' : hoverGrab ? 'grab' : mode.kind === 'select' ? 'default' : 'crosshair';
+  const cursor = dragPos || aimDrag || panningCursor ? 'grabbing' : hoverGrab ? 'grab' : mode.kind === 'select' ? 'default' : 'crosshair';
 
   return (
     <div ref={wrapRef} className="canvas-wrap">
@@ -597,6 +723,25 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
           onMapRightClick();
         }}
       />
+      <div className="zoom-controls">
+        <button className="btn btn-icon" title="Lähennä (+ tai hiiren rulla)" onClick={() => zoomAt(ZOOM_STEP)}>
+          +
+        </button>
+        <button className="btn btn-icon" title="Loitonna (-)" onClick={() => zoomAt(1 / ZOOM_STEP)}>
+          −
+        </button>
+        <button
+          className="btn btn-icon"
+          title="Sovita kartta näkymään (0)"
+          onClick={() => setView(fitView(map))}
+          disabled={view.zoom === 1}
+        >
+          ⤢
+        </button>
+        <span className="zoom-level" title="Raahaa karttaa panoroidaksesi (tyhjästä kohdasta tai hiiren keskinäppäimellä)">
+          {Math.round(view.zoom * 100)} %
+        </span>
+      </div>
     </div>
   );
 }

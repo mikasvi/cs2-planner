@@ -83,6 +83,12 @@ simulointiin ylhäältä päin nähtävällä kartalla.
   (kehä) tunnistetaan ja ohitetaan varoituksen kera. Kartalla violetti
   katkoviiva näyttää, mitä pelaaja odottaa
 - Aikajana: toisto, pysäytys, kelaus ja toistonopeus (0.5×–4×)
+- Kumoa / tee uudelleen (Ctrl+Z / Ctrl+Y tai yläpalkin ↶ ↷) kaikille
+  pelaaja- ja reittimuutoksille, 200 askelta; saman kentän peräkkäinen
+  kirjoittaminen on yksi askel
+- Zoom (100–800 %) ja panorointi: hiiren rulla zoomaa kursorin kohtaan,
+  karttaa raahataan tyhjästä kohdasta tai hiiren keskinäppäimellä;
+  näppäimet + / − / 0 ja kartan kulman napit
 - Projektien tallennus selaimen localStorageen sekä vienti/tuonti JSON-tiedostoina
 
 ## Käynnistys
@@ -102,7 +108,8 @@ npm test
 ```
 
 Vitest-testit kattavat aikataulutuksen ja katsomissuunnan (`src/sim.test.ts`),
-synkronointiliipaisimet ketjuineen ja kehineen (`src/sync.test.ts`)
+synkronointiliipaisimet ketjuineen ja kehineen (`src/sync.test.ts`),
+kumoamishistorian (`src/history.test.ts`)
 sekä reitinhaun, näkölinjat, näkökartiot ja epäsymmetriset kohtaamiset
 (`src/pathfind.test.ts`).
 
@@ -114,6 +121,9 @@ sekä reitinhaun, näkölinjat, näkökartiot ja epäsymmetriset kohtaamiset
    lisää reittipisteen. Oikea klikkaus poistaa viimeisimmän pisteen ja
    **Esc** palauttaa valintatilaan. Olemassa olevan reittipisteen voi myös
    **raahata** hiirellä uuteen paikkaan (valinta- tai reittitilassa).
+   Tyhjästä kohdasta raahaaminen panoroi karttaa (pelkkä klikkaus lisää
+   pisteen kuten ennenkin), ja hiiren rulla zoomaa. Virheen voi perua
+   **Ctrl+Z**:lla ja palauttaa **Ctrl+Y**:llä.
 4. Valitse pelaajan ase (määrää maksiminopeuden) ja kullekin reittivälille
    liikkumistapa (juoksu, kävely tai kyykky) sivupalkin reittilistasta.
    Reittipisteille voi lisäksi asettaa odotusajan (esim. kulman pito).

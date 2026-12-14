@@ -14,6 +14,7 @@ import {
   saveProject,
 } from './storage';
 import { resolveTriggers, triggerKey } from './sync';
+import { useHistory } from './history';
 import { Mode, MoveModeId, Player, SyncTrigger, Team, UtilityThrow, UtilityType, WeaponId } from './types';
 import {
   buildWallMask,
@@ -58,7 +59,10 @@ function aimDegrees(angle: number): number {
 
 export default function App() {
   const [mapId, setMapId] = useState(MAPS[0].id);
-  const [players, setPlayers] = useState<Player[]>([]);
+  // pelaajat ja reitit kumoamishistorian kanssa (Ctrl+Z / Ctrl+Y)
+  const history = useHistory<Player[]>([]);
+  const players = history.value;
+  const setPlayers = history.set;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>({ kind: 'select' });
   const [time, setTime] = useState(0);
@@ -220,10 +224,22 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setMode({ kind: 'select' });
+      // tekstikentissä selaimen oma kumoa toimii normaalisti
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        history.undo();
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        history.redo();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [history.undo, history.redo]);
 
   function nextName(team: Team): string {
     const count = players.filter(p => p.team === team).length + 1;
@@ -560,6 +576,7 @@ export default function App() {
             }
           : p,
       ),
+      { mergeKey: `wait:${selectedId}:${wpIndex}` },
     );
   }
 
@@ -654,6 +671,8 @@ export default function App() {
             }
           : p,
       ),
+      // kellonajan kirjoittaminen merkki kerrallaan = yksi kumoamisaskel
+      { mergeKey: trigger?.kind === 'time' ? `trigger:${selectedId}:${wpIndex}` : undefined },
     );
   }
 
@@ -675,7 +694,7 @@ export default function App() {
       return;
     }
     setMapId(id);
-    setPlayers([]);
+    history.reset([]);
     setSelectedId(null);
     setMode({ kind: 'select' });
     setTime(0);
@@ -692,7 +711,7 @@ export default function App() {
 
   function applyProject(p: { name: string; mapId: string; players: Player[] }) {
     setMapId(MAPS.some(m => m.id === p.mapId) ? p.mapId : MAPS[0].id);
-    setPlayers(p.players);
+    history.reset(p.players);
     setProjectName(p.name);
     setSelectedId(null);
     setMode({ kind: 'select' });
@@ -759,6 +778,24 @@ export default function App() {
       <header className="topbar">
         <h1>CS2 Tactical Planner</h1>
         <div className="project-controls">
+          <button
+            className="btn btn-icon"
+            onClick={history.undo}
+            disabled={!history.canUndo}
+            title="Kumoa (Ctrl+Z)"
+            aria-label="Kumoa"
+          >
+            ↶
+          </button>
+          <button
+            className="btn btn-icon"
+            onClick={history.redo}
+            disabled={!history.canRedo}
+            title="Tee uudelleen (Ctrl+Y)"
+            aria-label="Tee uudelleen"
+          >
+            ↷
+          </button>
           <input
             className="name-input"
             value={projectName}

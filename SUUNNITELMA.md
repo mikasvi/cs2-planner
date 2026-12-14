@@ -106,5 +106,8 @@ Kun tämä toimii luotettavasti, uudet ominaisuudet on helpompi lisätä.
 - [x] **v0.21:** synkronointiliipaisimet – reittipisteen lähtöehto: toisen
       pelaajan saapuminen, heiton laskeutuminen tai kellonaika (+ viive);
       ketjut ratkaistaan, kehät tunnistetaan ja ohitetaan
+- [x] **v0.22:** kumoa / tee uudelleen (Ctrl+Z / Ctrl+Y, 200 askelta,
+      saman kentän kirjoitus yhdistetään) sekä zoom ja panorointi (rulla
+      kursorin kohtaan, raahaus, + / − / 0)
 - [ ] Yhteistyötila (usea käyttäjä suunnittelee samanaikaisesti; vaatii
       backendin)
