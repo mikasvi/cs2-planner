@@ -19,6 +19,9 @@ Finnish.
 - **Utility model:** grenade fuses and airbursts, flash blindness by view
   angle, distance and occlusion (affects who spots whom first), smokes
   extinguishing molotovs, warnings for routes through fire
+- **3D view (prototype):** Three.js scene with extruded walls, player
+  figures, volumetric smokes, fire and flashes; orbit, follow and
+  first-person camera. Loaded lazily as a separate bundle
 - **Editing:** undo/redo, zoom and pan, map annotations (text, arrows,
   areas, freehand) with optional visibility time windows
 - **How it was made:** a personal project, developed with Claude Code as an AI
@@ -103,6 +106,12 @@ simulointiin ylhäältä päin nähtävällä kartalla.
   - molotov sammuu savuun, savuun heitetty molotov ei syty, ja yli 2 s
     lentävä molotov räjähtää ilmassa ilman tulta
   - varoitus, jos reitti kulkee palavan molotovin läpi
+- 3D-näkymä (prototyyppi, Three.js): tutkakuva lattiana, seinät nostettuna
+  seinämaskista, pelaajat figuureina katsomissuunnan mukaan, savut, tulet,
+  välähdykset ja lentävät kranaatit sekä näkölinjat. Kamerana vapaa kierto,
+  valitun pelaajan seuraaminen tai **pelaajan silmin** (CS2:n näkökenttä).
+  Kartta on vielä tasainen (korkeuksia ei tunneta), ja muokkaus tehdään
+  2D-näkymässä
 - Kartta-annotaatiot: teksti, nuoli, alue (ympyrä) ja vapaa kynäviiva
   kuudella värillä. Merkinnän voi siirtää raahaamalla, poistaa Deletellä ja
   rajata näkymään vain tiettynä aikavälinä (esim. "savu tähän" 10–20 s).
@@ -129,7 +138,7 @@ Vitest-testit kattavat aikataulutuksen ja katsomissuunnan (`src/sim.test.ts`),
 synkronointiliipaisimet ketjuineen ja kehineen (`src/sync.test.ts`),
 kumoamishistorian (`src/history.test.ts`), kartta-annotaatiot
 (`src/annotations.test.ts`) sekä sytyttimet, sokaisun ja molotovit
-(`src/utility.test.ts`)
+(`src/utility.test.ts`) ja 3D-näkymän apufunktiot (`src/scene3d.test.ts`)
 sekä reitinhaun, näkölinjat, näkökartiot ja epäsymmetriset kohtaamiset
 (`src/pathfind.test.ts`).
 
@@ -164,6 +173,9 @@ sekä reitinhaun, näkölinjat, näkökartiot ja epäsymmetriset kohtaamiset
      muut raahaamalla. Tekstiä muokataan listassa. Valintatilassa merkintää
      voi siirtää raahaamalla, ja värinapista vaihtuu valitun merkinnän väri.
      "näkyy … – … s" rajaa merkinnän aikavälille (tyhjä = aina).
+   - **3D-näkymä:** Kartta-osion **3D**-napista. Kameratila valitaan vierestä:
+     vapaa kamera (vasen hiiri kääntää, oikea siirtää, rulla zoomaa), valitun
+     seuraaminen tai valitun silmin. Aikajana toimii kuten 2D:ssä.
 5. Lisää heitto painamalla utility-nappia (Savu/Molotov/Flash/HE) ja klikkaamalla
    kartalta. Heittotapa-valikossa on kaksi vaihtoehtoa, ja heiton poistat pisteen
    rivin ✕-napista.

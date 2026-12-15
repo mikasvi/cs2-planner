@@ -574,3 +574,25 @@ select {
 .flash-victim.own {
   outline: 1px solid #ff7a7a;
 }
+
+/* v0.25: 3D-näkymä */
+.view-row {
+  margin-top: 8px;
+  align-items: center;
+}
+
+.camera-select {
+  padding: 4px 6px;
+  font-size: 12px;
+}
+
+.map3d canvas {
+  display: block;
+}
+
+.loading-3d {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #8b93a7;
+}

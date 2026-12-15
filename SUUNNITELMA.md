@@ -116,6 +116,13 @@ Kun tämä toimii luotettavasti, uudet ominaisuudet on helpompi lisätä.
       flashin sokaisu katsesuunnan, etäisyyden ja näköyhteyden mukaan
       (vaikuttaa kohtaamisanalyysiin, Flashit-lista), molotovin sammuminen
       savuun ja ilmaräjähdys, varoitus reitistä tulen läpi
+- [x] **v0.25:** 3D-näkymän prototyyppi (Three.js, laiskasti ladattu): seinät
+      maskista, figuurit, utilityt, näkölinjat; vapaa / seuraava / pelaajan
+      silmin -kamera
+- [ ] 3D vaihe 2: korkeudet nav-verkosta (portaat, kerrokset)
+- [ ] 3D vaihe 3: oikea karttageometria ja 3D-näkölinjat (awpy:n kolmioverkko)
+- [ ] 3D vaihe 4: kaksintaistelumalli (reaktioaika, tulinopeus, tarkkuus) ja
+      ampumisen visualisointi
 - [ ] HE:n vahinko etäisyyden ja panssarin mukaan
 - [ ] Yhteistyötila (usea käyttäjä suunnittelee samanaikaisesti; vaatii
       backendin)

@@ -1,0 +1,450 @@
+import { useEffect, useRef } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { bouncePositionAt } from '../bounce';
+import { UTILITIES, stateAt } from '../sim';
+import {
+  EYE_HEIGHT_UNITS,
+  PLAYER_HEIGHT_UNITS,
+  THROW_APEX_UNITS,
+  VERTICAL_FOV_DEGREES,
+  WALL_HEIGHT_UNITS,
+  arcHeight,
+  buildWallBlocks,
+  facingToRotationY,
+} from '../scene3d';
+import { MapDef, Player, Team } from '../types';
+import { ResolvedUtility } from '../utility';
+import { Contact } from '../vision';
+
+export type CameraMode = 'orbit' | 'follow' | 'eyes';
+
+interface Props {
+  map: MapDef;
+  mapImage: HTMLImageElement | null;
+  mask: Uint8Array | null;
+  players: Player[];
+  time: number;
+  selectedId: string | null;
+  utilities: ResolvedUtility[];
+  blinded: Record<string, number>;
+  contacts: Contact[];
+  cameraMode: CameraMode;
+}
+
+const TEAM_COLOR: Record<Team, string> = { CT: '#5aa2e8', T: '#e8b34b' };
+/** Seinäpalikoiden ruutukoko tutkakuvan pikseleinä. */
+const WALL_CELL_PX = 4;
+const ORBIT_FOV = 50;
+/** Ilmassa räjähtävän kranaatin korkeus (likiarvo). */
+const AIRBURST_HEIGHT_UNITS = 110;
+
+interface Figure {
+  group: THREE.Group;
+  body: THREE.MeshLambertMaterial;
+  ring: THREE.Mesh;
+  label: THREE.Sprite;
+  blindLabel: THREE.Sprite;
+  blindText: string;
+  team: Team;
+  name: string;
+}
+
+interface UtilityObjects {
+  grenade: THREE.Mesh;
+  effect: THREE.Mesh;
+}
+
+/** Tekstisprite (nimet, sokaisu); koko maailmayksiköissä. */
+function makeLabel(text: string, color: string, worldHeight: number): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d')!;
+  const font = '600 48px system-ui, sans-serif';
+  ctx.font = font;
+  const w = Math.ceil(ctx.measureText(text).width) + 24;
+  canvas.width = w;
+  canvas.height = 64;
+  ctx.font = font;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = 'rgba(13, 15, 20, 0.9)';
+  ctx.strokeText(text, w / 2, 32);
+  ctx.fillStyle = color;
+  ctx.fillText(text, w / 2, 32);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  sprite.scale.set((worldHeight * w) / 64, worldHeight, 1);
+  sprite.renderOrder = 10;
+  return sprite;
+}
+
+function disposeObject(obj: THREE.Object3D) {
+  obj.traverse(o => {
+    const mesh = o as THREE.Mesh;
+    mesh.geometry?.dispose();
+    const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
+    for (const m of mats) {
+      (m as THREE.MeshBasicMaterial).map?.dispose();
+      m.dispose();
+    }
+  });
+}
+
+/**
+ * 3D-näkymä (prototyyppi): tutkakuva lattiana, seinät nostettuna
+ * seinämaskista, pelaajat figuureina ja utilityt aikajanan mukaan. Kartta
+ * on tasainen – korkeuksia ei vielä tunneta. Näkymä vain näyttää saman
+ * simulaation kuin 2D-kartta; muokkaus tehdään 2D-näkymässä.
+ */
+export default function Map3D(props: Props) {
+  const { map, mapImage, mask } = props;
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const propsRef = useRef(props);
+  propsRef.current = props;
+
+  useEffect(() => {
+    const el = wrapRef.current!;
+    const upp = map.unitsPerPixel;
+    const u = (units: number) => units / upp;
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    el.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#14171e');
+    scene.add(new THREE.HemisphereLight('#dfe6f5', '#2a2f3a', 1.6));
+    const sun = new THREE.DirectionalLight('#ffffff', 1.4);
+    sun.position.set(map.width * 0.3, map.width, map.height * 0.1);
+    scene.add(sun);
+
+    const camera = new THREE.PerspectiveCamera(ORBIT_FOV, 1, 0.5, 8000);
+    const center = new THREE.Vector3(map.width / 2, 0, map.height / 2);
+    camera.position.set(map.width / 2, map.width * 0.75, map.height * 1.15);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.copy(center);
+    controls.maxPolarAngle = Math.PI * 0.49; // ei lattian alle
+    controls.enableDamping = true;
+
+    // lattia: tutkakuva (valaisematon, jotta värit pysyvät tutun näköisinä)
+    const groundMat = new THREE.MeshBasicMaterial({ color: '#10131a', transparent: true });
+    if (mapImage) {
+      const tex = new THREE.Texture(mapImage);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      tex.needsUpdate = true;
+      groundMat.map = tex;
+      groundMat.color.set('#ffffff');
+      groundMat.alphaTest = 0.25;
+    }
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(map.width, map.height), groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.copy(center);
+    scene.add(ground);
+
+    // seinät seinämaskin reunoista
+    if (mask) {
+      const blocks = buildWallBlocks(mask, map.width, map.height, WALL_CELL_PX);
+      const wallH = u(WALL_HEIGHT_UNITS);
+      const walls = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(1, 1, 1),
+        new THREE.MeshLambertMaterial({ color: '#4a5468' }),
+        blocks.length,
+      );
+      const m = new THREE.Matrix4();
+      blocks.forEach((b, i) => {
+        m.compose(
+          new THREE.Vector3(b.x + b.w / 2, wallH / 2, b.y + b.h / 2),
+          new THREE.Quaternion(),
+          new THREE.Vector3(b.w, wallH, b.h),
+        );
+        walls.setMatrixAt(i, m);
+      });
+      scene.add(walls);
+    }
+
+    // pelaajafiguurit, utilityt ja näkölinjat päivitetään joka ruudussa
+    const figures = new Map<string, Figure>();
+    const utilObjs = new Map<string, UtilityObjects>();
+    const contactLines: THREE.Line[] = [];
+    const dynamic = new THREE.Group();
+    scene.add(dynamic);
+
+    const capsuleR = u(14);
+    const bodyLen = u(PLAYER_HEIGHT_UNITS - 28);
+    const headR = u(8);
+
+    function makeFigure(p: Player): Figure {
+      const group = new THREE.Group();
+      const body = new THREE.MeshLambertMaterial({ color: TEAM_COLOR[p.team] });
+      const torso = new THREE.Mesh(new THREE.CapsuleGeometry(capsuleR, bodyLen, 4, 12), body);
+      torso.position.y = capsuleR + bodyLen / 2;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(headR, 16, 12), body);
+      head.position.y = capsuleR * 2 + bodyLen + headR * 0.6;
+      // ase osoittaa katsomissuuntaan (+x)
+      const gun = new THREE.Mesh(
+        new THREE.BoxGeometry(u(34), u(5), u(5)),
+        new THREE.MeshLambertMaterial({ color: '#1c2029' }),
+      );
+      gun.position.set(capsuleR + u(12), u(EYE_HEIGHT_UNITS - 14), 0);
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(capsuleR * 1.4, capsuleR * 1.8, 32),
+        new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.3;
+      const label = makeLabel(p.name, '#ffffff', u(22));
+      label.position.y = head.position.y + headR + u(16);
+      const blindLabel = makeLabel(' ', '#ffffff', u(18));
+      group.add(torso, head, gun, ring, label, blindLabel);
+      dynamic.add(group);
+      return { group, body, ring, label, blindLabel, blindText: ' ', team: p.team, name: p.name };
+    }
+
+    function makeUtility(ev: ResolvedUtility): UtilityObjects {
+      const color = UTILITIES[ev.type].color;
+      const grenade = new THREE.Mesh(
+        new THREE.SphereGeometry(u(7), 12, 8),
+        new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.3 }),
+      );
+      const r = UTILITIES[ev.type].radiusUnits / upp;
+      let effect: THREE.Mesh;
+      if (ev.type === 'smoke') {
+        effect = new THREE.Mesh(
+          new THREE.SphereGeometry(r, 32, 20),
+          new THREE.MeshLambertMaterial({ color: '#c8cfdb', transparent: true, opacity: 0.93, depthWrite: false }),
+        );
+      } else if (ev.type === 'molotov') {
+        effect = new THREE.Mesh(
+          new THREE.CylinderGeometry(r, r, u(10), 40),
+          new THREE.MeshBasicMaterial({ color: '#ff7a2e', transparent: true, opacity: 0.7, depthWrite: false }),
+        );
+      } else {
+        effect = new THREE.Mesh(
+          new THREE.SphereGeometry(1, 24, 16),
+          new THREE.MeshBasicMaterial({
+            color: ev.type === 'flash' ? '#ffffff' : '#ff8a4a',
+            transparent: true,
+            depthWrite: false,
+          }),
+        );
+      }
+      dynamic.add(grenade, effect);
+      return { grenade, effect };
+    }
+
+    function updateScene() {
+      const p = propsRef.current;
+      const t = p.time;
+
+      // pelaajat
+      const alive = new Set<string>();
+      for (const pl of p.players) {
+        const s = stateAt(pl, t, upp);
+        if (!s) continue;
+        alive.add(pl.id);
+        let fig = figures.get(pl.id);
+        if (fig && (fig.team !== pl.team || fig.name !== pl.name)) {
+          dynamic.remove(fig.group);
+          disposeObject(fig.group);
+          fig = undefined;
+        }
+        if (!fig) {
+          fig = makeFigure(pl);
+          figures.set(pl.id, fig);
+        }
+        fig.group.position.set(s.x, 0, s.y);
+        fig.group.rotation.y = facingToRotationY(s.facing);
+        // nimet ja tekstit pysyvät pystyssä kierrosta riippumatta (spritet)
+        fig.ring.visible = pl.id === p.selectedId;
+        const blind = p.blinded[pl.id] ?? 0;
+        fig.body.emissive.set(blind > 0 ? '#ffffff' : '#000000');
+        fig.body.emissiveIntensity = blind > 0 ? Math.min(1, blind / 2) : 0;
+        const text = blind > 0 ? `sokaistu ${blind.toFixed(1)} s` : ' ';
+        if (text !== fig.blindText) {
+          fig.group.remove(fig.blindLabel);
+          disposeObject(fig.blindLabel);
+          fig.blindLabel = makeLabel(text, '#ffffff', u(18));
+          fig.blindLabel.position.y = fig.label.position.y + u(22);
+          fig.group.add(fig.blindLabel);
+          fig.blindText = text;
+        }
+        // omissa silmissä oma figuuri piiloon (kamera on sen sisällä); silmänäkymässä
+        // nimet eivät näy seinien läpi, muuten näkyvät aina
+        fig.group.visible = !(p.cameraMode === 'eyes' && pl.id === p.selectedId);
+        const throughWalls = p.cameraMode !== 'eyes';
+        (fig.label.material as THREE.SpriteMaterial).depthTest = !throughWalls;
+        (fig.blindLabel.material as THREE.SpriteMaterial).depthTest = !throughWalls;
+      }
+      for (const [id, fig] of figures) {
+        if (!alive.has(id)) {
+          dynamic.remove(fig.group);
+          disposeObject(fig.group);
+          figures.delete(id);
+        }
+      }
+
+      // utilityt: lennossa oleva kranaatti + vaikutus
+      const liveUtils = new Set<string>();
+      for (const ev of p.utilities) {
+        const key = `${ev.playerId}:${ev.wpIndex}:${ev.type}`;
+        liveUtils.add(key);
+        let o = utilObjs.get(key);
+        if (!o) {
+          o = makeUtility(ev);
+          utilObjs.set(key, o);
+        }
+        const flight = ev.landTime - ev.throwTime;
+        const inFlight = t >= ev.throwTime && t < ev.landTime;
+        o.grenade.visible = inFlight;
+        if (inFlight) {
+          const el = t - ev.throwTime;
+          const pos = ev.bouncePath
+            ? bouncePositionAt(ev.bouncePath, el)
+            : {
+                x: ev.from.x + (ev.to.x - ev.from.x) * (el / flight),
+                y: ev.from.y + (ev.to.y - ev.from.y) * (el / flight),
+              };
+          // käden korkeudelta kaarena maahan; ilmaräjähdys päättyy räjähdyskorkeudelle
+          const f = el / flight;
+          const endH = ev.airburst ? u(AIRBURST_HEIGHT_UNITS) : 0;
+          const y = u(EYE_HEIGHT_UNITS) * (1 - f) + endH * f + arcHeight(f, u(THROW_APEX_UNITS));
+          o.grenade.position.set(pos.x, y, pos.y);
+        }
+        const fx = o.effect;
+        const since = t - ev.landTime;
+        const r = UTILITIES[ev.type].radiusUnits / upp;
+        if (ev.type === 'smoke') {
+          fx.visible = t >= ev.landTime && t < ev.endTime;
+          if (fx.visible) {
+            const grow = Math.min(1, 0.3 + since / 1.2);
+            fx.scale.set(grow, grow * 0.75, grow);
+            fx.position.set(ev.to.x, r * 0.75 * grow * 0.85, ev.to.y);
+            (fx.material as THREE.MeshLambertMaterial).opacity = Math.min(0.93, (ev.endTime - t) / 1.5);
+          }
+        } else if (ev.type === 'molotov') {
+          fx.visible = t >= ev.landTime && t < ev.endTime;
+          if (fx.visible) {
+            const flicker = 0.85 + 0.15 * Math.sin(t * 23) * Math.sin(t * 7.3);
+            fx.scale.set(1, 1 + flicker * 2, 1);
+            fx.position.set(ev.to.x, u(5) * (1 + flicker * 2), ev.to.y);
+            (fx.material as THREE.MeshBasicMaterial).opacity = 0.55 + 0.25 * flicker;
+          }
+        } else {
+          // flash ja HE: lyhyt laajeneva välähdys räjähdyskohdassa
+          const life = ev.type === 'flash' ? 0.35 : 0.45;
+          fx.visible = since >= 0 && since < life;
+          if (fx.visible) {
+            const k = since / life;
+            const size = (ev.type === 'flash' ? u(140) : r) * (0.25 + 0.75 * k);
+            fx.scale.setScalar(size);
+            fx.position.set(ev.to.x, ev.airburst ? u(AIRBURST_HEIGHT_UNITS) : u(18), ev.to.y);
+            (fx.material as THREE.MeshBasicMaterial).opacity = 1 - k;
+          }
+        }
+      }
+      for (const [key, o] of utilObjs) {
+        if (!liveUtils.has(key)) {
+          dynamic.remove(o.grenade, o.effect);
+          disposeObject(o.grenade);
+          disposeObject(o.effect);
+          utilObjs.delete(key);
+        }
+      }
+
+      // näkölinjat silmien korkeudella (värit kuten 2D-kartalla)
+      const eye = u(EYE_HEIGHT_UNITS);
+      p.contacts.forEach((c, i) => {
+        let line = contactLines[i];
+        if (!line) {
+          line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ transparent: true }));
+          line.geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(6), 3));
+          contactLines.push(line);
+          dynamic.add(line);
+        }
+        const pos = line.geometry.getAttribute('position') as THREE.BufferAttribute;
+        pos.setXYZ(0, c.ax, eye, c.ay);
+        pos.setXYZ(1, c.bx, eye, c.by);
+        pos.needsUpdate = true;
+        line.geometry.computeBoundingSphere();
+        const mat = line.material as THREE.LineBasicMaterial;
+        mat.color.set(
+          c.ctSees && c.tSees ? '#ff5a5a' : c.ctSees ? TEAM_COLOR.CT : c.tSees ? TEAM_COLOR.T : '#8b93a7',
+        );
+        mat.opacity = c.ctSees || c.tSees ? 0.95 : 0.5;
+        line.visible = true;
+      });
+      for (let i = p.contacts.length; i < contactLines.length; i++) contactLines[i].visible = false;
+    }
+
+    // kamera: vapaa kierto, valitun seuraaminen tai pelaajan silmin
+    const lastTarget = new THREE.Vector3();
+    let lastMode: CameraMode | null = null;
+    function updateCamera() {
+      const p = propsRef.current;
+      const sel = p.players.find(pl => pl.id === p.selectedId);
+      const s = sel ? stateAt(sel, p.time, upp) : null;
+      const mode: CameraMode = s ? p.cameraMode : 'orbit';
+      if (mode === 'eyes' && s) {
+        controls.enabled = false;
+        camera.fov = VERTICAL_FOV_DEGREES;
+        const eye = u(EYE_HEIGHT_UNITS);
+        camera.position.set(s.x, eye, s.y);
+        camera.lookAt(s.x + Math.cos(s.facing) * 100, eye, s.y + Math.sin(s.facing) * 100);
+      } else {
+        controls.enabled = true;
+        camera.fov = ORBIT_FOV;
+        if (lastMode === 'eyes') {
+          // silmistä palatessa kamera takaisin pelaajan taakse yläviistoon
+          const target = s ? new THREE.Vector3(s.x, 0, s.y) : center;
+          controls.target.copy(target);
+          camera.position.set(target.x - u(500), u(700), target.z + u(500));
+        }
+        if (mode === 'follow' && s) {
+          const target = new THREE.Vector3(s.x, 0, s.y);
+          if (lastMode === 'follow') camera.position.add(target.clone().sub(lastTarget));
+          controls.target.copy(target);
+          lastTarget.copy(target);
+        }
+        controls.update();
+      }
+      camera.updateProjectionMatrix();
+      lastMode = mode;
+    }
+
+    const resize = () => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w === 0 || h === 0) return;
+      renderer.setSize(w, h);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    };
+    const ro = new ResizeObserver(resize);
+    ro.observe(el);
+    resize();
+
+    let raf = 0;
+    const loop = () => {
+      updateScene();
+      updateCamera();
+      renderer.render(scene, camera);
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      controls.dispose();
+      disposeObject(scene);
+      renderer.dispose();
+      el.removeChild(renderer.domElement);
+    };
+  }, [map, mapImage, mask]);
+
+  return <div ref={wrapRef} className="canvas-wrap map3d" />;
+}

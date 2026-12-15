@@ -1,7 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MapCanvas } from './components/MapCanvas';
 import { Timeline, contactColor } from './components/Timeline';
 import { TriggerEditor } from './components/TriggerEditor';
+import type { CameraMode } from './components/Map3D';
+
+// 3D-näkymä (Three.js) ladataan vasta tarvittaessa, ettei se kasvata pääpakettia
+const Map3D = lazy(() => import('./components/Map3D'));
 import { MAPS } from './maps';
 import { MOVE_MODES, UTILITIES, WEAPONS, routeEndTime, utilityEvents } from './sim';
 import {
@@ -104,6 +108,8 @@ export default function App() {
     [commitDoc],
   );
   const [selectedAnnId, setSelectedAnnId] = useState<string | null>(null);
+  const [view3d, setView3d] = useState(false);
+  const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
   const [annColor, setAnnColor] = useState(ANNOTATION_COLORS[0]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>({ kind: 'select' });
@@ -956,6 +962,33 @@ export default function App() {
                 <option key={m.id} value={m.id}>{m.name}</option>
               ))}
             </select>
+            <div className="btn-row view-row" role="group" aria-label="Näkymä">
+              <button className={`btn${view3d ? '' : ' active'}`} onClick={() => setView3d(false)}>
+                2D
+              </button>
+              <button className={`btn${view3d ? ' active' : ''}`} onClick={() => setView3d(true)}>
+                3D
+              </button>
+              {view3d && (
+                <select
+                  className="camera-select"
+                  value={cameraMode}
+                  onChange={e => setCameraMode(e.target.value as CameraMode)}
+                  title="Kameran tila 3D-näkymässä"
+                >
+                  <option value="orbit">Vapaa kamera</option>
+                  <option value="follow">Seuraa valittua</option>
+                  <option value="eyes">Valitun silmin</option>
+                </select>
+              )}
+            </div>
+            {view3d && (
+              <p className="hint">
+                3D-näkymä näyttää saman simulaation: vasen hiiri kääntää, oikea siirtää, rulla
+                zoomaa. Muokkaus tehdään 2D-näkymässä.
+                {cameraMode !== 'orbit' && !selected && ' Valitse pelaaja listasta kameraa varten.'}
+              </p>
+            )}
             <label className="toggle-row">
               <input
                 type="checkbox"
@@ -1467,37 +1500,54 @@ export default function App() {
           )}
         </aside>
 
-        <MapCanvas
-          map={map}
-          players={simPlayers}
-          utilities={utilities}
-          blinded={blinded}
-          annotations={annotations}
-          selectedAnnotationId={selectedAnnId}
-          annotationColor={annColor}
-          onAnnotationCreate={addAnnotation}
-          onAnnotationMove={(id, dx, dy) => {
-            setAnnotations(as => as.map(a => (a.id === id ? translateAnnotation(a, dx, dy) : a)));
-            setSelectedAnnId(id);
-            setSelectedId(null);
-          }}
-          selectedId={selectedId}
-          time={time}
-          mode={mode}
-          showSoundRadius={showSoundRadius}
-          selectedWpIndex={effectiveWpIndex}
-          mapImage={mapVision?.image ?? null}
-          contacts={contacts}
-          fovCones={fovCones}
-          demoPlayers={demoPlayers}
-          onMapClick={handleMapClick}
-          onMapRightClick={undoWaypoint}
-          onWaypointMove={moveWaypoint}
-          onWaypointAim={(id, idx, angle, final) => {
-            setSelectedWpIndex(idx);
-            setAim(id, idx, angle, final);
-          }}
-        />
+        {view3d ? (
+          <Suspense fallback={<div className="canvas-wrap loading-3d">Ladataan 3D-näkymää…</div>}>
+            <Map3D
+              map={map}
+              mapImage={mapVision?.image ?? null}
+              mask={mapVision?.mask ?? null}
+              players={simPlayers}
+              time={time}
+              selectedId={selectedId}
+              utilities={utilities}
+              blinded={blinded}
+              contacts={contacts}
+              cameraMode={cameraMode}
+            />
+          </Suspense>
+        ) : (
+          <MapCanvas
+            map={map}
+            players={simPlayers}
+            utilities={utilities}
+            blinded={blinded}
+            annotations={annotations}
+            selectedAnnotationId={selectedAnnId}
+            annotationColor={annColor}
+            onAnnotationCreate={addAnnotation}
+            onAnnotationMove={(id, dx, dy) => {
+              setAnnotations(as => as.map(a => (a.id === id ? translateAnnotation(a, dx, dy) : a)));
+              setSelectedAnnId(id);
+              setSelectedId(null);
+            }}
+            selectedId={selectedId}
+            time={time}
+            mode={mode}
+            showSoundRadius={showSoundRadius}
+            selectedWpIndex={effectiveWpIndex}
+            mapImage={mapVision?.image ?? null}
+            contacts={contacts}
+            fovCones={fovCones}
+            demoPlayers={demoPlayers}
+            onMapClick={handleMapClick}
+            onMapRightClick={undoWaypoint}
+            onWaypointMove={moveWaypoint}
+            onWaypointAim={(id, idx, angle, final) => {
+              setSelectedWpIndex(idx);
+              setAim(id, idx, angle, final);
+            }}
+          />
+        )}
       </div>
 
       <Timeline
