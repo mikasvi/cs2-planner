@@ -532,3 +532,45 @@ select {
   cursor: pointer;
   padding: 0 2px;
 }
+
+/* v0.24: utilityjen realismi */
+.util-note {
+  color: #e8b34b;
+  font-style: italic;
+}
+
+.warn {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #ff7a7a;
+}
+
+.warn-inline {
+  color: #ff7a7a;
+}
+
+.flash-victims {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 3px 0 0 52px;
+}
+
+.flash-victim {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: #232936;
+}
+
+.flash-victim.CT {
+  color: #5aa2e8;
+}
+
+.flash-victim.T {
+  color: #e8b34b;
+}
+
+.flash-victim.own {
+  outline: 1px solid #ff7a7a;
+}

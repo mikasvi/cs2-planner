@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FOOTSTEP_AUDIBLE_UNITS, UTILITIES, stateAt, utilityEvents, waypointFacing } from '../sim';
+import { FOOTSTEP_AUDIBLE_UNITS, UTILITIES, stateAt, waypointFacing } from '../sim';
+import { ResolvedUtility } from '../utility';
 import { bouncePositionAt } from '../bounce';
 import { Annotation, MapDef, Mode, Player, SyncTrigger, Team } from '../types';
 import {
@@ -39,6 +40,10 @@ interface Props {
   /** Näkökartiot nykyhetkellä; tyhjä = ei piirretä. */
   fovCones: FovCone[];
   demoPlayers: DemoPlayer[];
+  /** Kaikki heitot ratkaistuina (sytyttimet, ilmaräjähdykset, sammuneet molotovit). */
+  utilities: ResolvedUtility[];
+  /** Sokaistujen pelaajien jäljellä oleva sokaisu sekunteina. */
+  blinded: Record<string, number>;
   /** Kartta-annotaatiot ja valittu annotaatio. */
   annotations: Annotation[];
   selectedAnnotationId: string | null;
@@ -174,7 +179,7 @@ function clampView(map: MapDef, v: View): View {
   };
 }
 
-export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadius, selectedWpIndex, mapImage, contacts, fovCones, demoPlayers, annotations, selectedAnnotationId, annotationColor, onAnnotationCreate, onAnnotationMove, onMapClick, onMapRightClick, onWaypointMove, onWaypointAim }: Props) {
+export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadius, selectedWpIndex, mapImage, contacts, fovCones, demoPlayers, utilities, blinded, annotations, selectedAnnotationId, annotationColor, onAnnotationCreate, onAnnotationMove, onMapClick, onMapRightClick, onWaypointMove, onWaypointAim }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -501,8 +506,8 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
     }
 
     // utilityjen vaikutusalueet ja lennossa olevat kranaatit
-    for (const p of players) {
-      for (const ev of utilityEvents(p, map.unitsPerPixel)) {
+    {
+      for (const ev of utilities) {
         const util = UTILITIES[ev.type];
         if (time >= ev.landTime && time < ev.endTime) {
           const progress = (time - ev.landTime) / (ev.endTime - ev.landTime);
@@ -644,6 +649,27 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
       ctx.lineWidth = px(3);
       ctx.strokeText(p.name, pos.x, pos.y - r - px(8));
       ctx.fillText(p.name, pos.x, pos.y - r - px(8));
+
+      // flashin sokaisema: valkoinen hehku + jäljellä oleva aika pelaajan alla
+      const blind = blinded[p.id] ?? 0;
+      if (blind > 0) {
+        ctx.save();
+        ctx.shadowColor = '#ffffff';
+        ctx.shadowBlur = px(10);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = px(3);
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, r + px(2), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+        ctx.font = `700 ${px(11)}px system-ui, sans-serif`;
+        ctx.strokeStyle = 'rgba(13, 15, 20, 0.9)';
+        ctx.lineWidth = px(3);
+        ctx.fillStyle = '#ffffff';
+        const label = `sokaistu ${blind.toFixed(1)} s`;
+        ctx.strokeText(label, pos.x, pos.y + r + px(10));
+        ctx.fillText(label, pos.x, pos.y + r + px(10));
+      }
     }
 
     // demopelaajat (tuodusta ottelusta): neliö + jälkiviiva erottamaan reiteistä
@@ -675,7 +701,7 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
     }
 
     ctx.restore();
-  }, [map, players, selectedId, time, size, scale, ox, oy, dpr, mapImage, showSoundRadius, selectedWpIndex, contacts, fovCones, demoPlayers, dragPos, aimDrag, mode, annotations, selectedAnnotationId, draft, annDrag]);
+  }, [map, players, selectedId, time, size, scale, ox, oy, dpr, mapImage, showSoundRadius, selectedWpIndex, contacts, fovCones, demoPlayers, dragPos, aimDrag, mode, utilities, blinded, annotations, selectedAnnotationId, draft, annDrag]);
 
   function toMapCoords(e: { clientX: number; clientY: number }): { x: number; y: number } {
     const rect = canvasRef.current!.getBoundingClientRect();

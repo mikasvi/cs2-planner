@@ -112,5 +112,10 @@ Kun tämä toimii luotettavasti, uudet ominaisuudet on helpompi lisätä.
 - [x] **v0.23:** kartta-annotaatiot – teksti, nuoli, alue ja kynä, värit,
       siirto raahaamalla, Delete, näkyvyysaikaväli; tallentuvat projektiin
       ja kuuluvat kumoamishistoriaan
+- [x] **v0.24:** utilityjen realismi – flashin/HE:n sytytin ja ilmaräjähdys,
+      flashin sokaisu katsesuunnan, etäisyyden ja näköyhteyden mukaan
+      (vaikuttaa kohtaamisanalyysiin, Flashit-lista), molotovin sammuminen
+      savuun ja ilmaräjähdys, varoitus reitistä tulen läpi
+- [ ] HE:n vahinko etäisyyden ja panssarin mukaan
 - [ ] Yhteistyötila (usea käyttäjä suunnittelee samanaikaisesti; vaatii
       backendin)

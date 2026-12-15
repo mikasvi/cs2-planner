@@ -61,6 +61,8 @@ export interface UtilityEvent {
   endTime: number;
   /** Kimmoheiton simuloitu rata; suorassa heitossa undefined. */
   bouncePath?: BouncePathPoint[];
+  /** Reittipiste, josta heitto lähtee. */
+  wpIndex: number;
 }
 
 /** Heiton lentoaika: kimmoheitossa simulaatiosta, muuten matkasta. */
@@ -93,6 +95,7 @@ export function utilityEvents(p: Player, unitsPerPixel: number): UtilityEvent[] 
       landTime,
       endTime: landTime + UTILITIES[u.type].durationSec,
       bouncePath: u.bounce?.path,
+      wpIndex: i,
     });
   });
   return events;

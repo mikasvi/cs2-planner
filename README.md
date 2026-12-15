@@ -16,6 +16,9 @@ Finnish.
 - **Simulation:** movement timing per weapon and stance, a 2D grenade bounce
   model, line-of-sight analysis with smoke occlusion, per-player field of
   view, and sync triggers (wait until a teammate arrives or a smoke lands)
+- **Utility model:** grenade fuses and airbursts, flash blindness by view
+  angle, distance and occlusion (affects who spots whom first), smokes
+  extinguishing molotovs, warnings for routes through fire
 - **Editing:** undo/redo, zoom and pan, map annotations (text, arrows,
   areas, freehand) with optional visibility time windows
 - **How it was made:** a personal project, developed with Claude Code as an AI
@@ -91,6 +94,15 @@ simulointiin ylhäältä päin nähtävällä kartalla.
 - Zoom (100–800 %) ja panorointi: hiiren rulla zoomaa kursorin kohtaan,
   karttaa raahataan tyhjästä kohdasta tai hiiren keskinäppäimellä;
   näppäimet + / − / 0 ja kartan kulman napit
+- Utilityjen realismi:
+  - flash ja HE räjähtävät 1,6 s:n sytyttimellä, tarvittaessa ilmassa
+  - flashin sokaisu riippuu katsesuunnasta, etäisyydestä ja näköyhteydestä
+    (seinä tai savu suojaa; ohuen seinän yllä räjähtävä flash näkyy sen yli).
+    Sokaistu pelaaja ei havaitse vastustajaa kohtaamisanalyysissä, ja
+    Flashit-lista kertoo, ketkä kukin flash sokaisi – myös omat pelaajat
+  - molotov sammuu savuun, savuun heitetty molotov ei syty, ja yli 2 s
+    lentävä molotov räjähtää ilmassa ilman tulta
+  - varoitus, jos reitti kulkee palavan molotovin läpi
 - Kartta-annotaatiot: teksti, nuoli, alue (ympyrä) ja vapaa kynäviiva
   kuudella värillä. Merkinnän voi siirtää raahaamalla, poistaa Deletellä ja
   rajata näkymään vain tiettynä aikavälinä (esim. "savu tähän" 10–20 s).
@@ -115,8 +127,9 @@ npm test
 
 Vitest-testit kattavat aikataulutuksen ja katsomissuunnan (`src/sim.test.ts`),
 synkronointiliipaisimet ketjuineen ja kehineen (`src/sync.test.ts`),
-kumoamishistorian (`src/history.test.ts`) ja kartta-annotaatiot
-(`src/annotations.test.ts`)
+kumoamishistorian (`src/history.test.ts`), kartta-annotaatiot
+(`src/annotations.test.ts`) sekä sytyttimet, sokaisun ja molotovit
+(`src/utility.test.ts`)
 sekä reitinhaun, näkölinjat, näkökartiot ja epäsymmetriset kohtaamiset
 (`src/pathfind.test.ts`).
 
@@ -249,6 +262,11 @@ aineistosta) ja karttojen mittakaavatiedot ovat peräisin pelin datasta.
 Projekti ei ole Valven tukema eikä siihen sidoksissa, ja se on tarkoitettu
 henkilökohtaiseen käyttöön. Kuvakaappauksessa näkyvä karttakuva on Valven
 omaisuutta.
+
+Utilitymalli on likiarvo. Flashin sokaisun raja-arvot (katsekulma ≤ 53° täysi,
+≤ 72° 80 %, ≤ 101° puolet, selin 10 %; täysi teho 300 yksikköön, ei vaikutusta
+2000 yksikön jälkeen) perustuvat yhteisön mittauksiin, ja osittainen sokaisu
+lasketaan analyysissä täydeksi. HE:n vahinkoa ei vielä mallinneta.
 
 Uusi kartta lisätään lataamalla tutkakuva `public/maps/`-kansioon, lisäämällä
 se tiedostoon `tools/fetch-maps.mjs` ja sen mittakaavatiedot tiedostoon

@@ -16,12 +16,16 @@ import {
 import { resolveTriggers, triggerKey } from './sync';
 import { CommitOptions, Updater, useHistory } from './history';
 import { ANNOTATION_COLORS, ANNOTATION_TOOLS, translateAnnotation } from './annotations';
+import { ResolvedUtility, fireExposures, resolveUtilityEvents } from './utility';
 import { Annotation, AnnotationKind, Mode, MoveModeId, Player, SyncTrigger, Team, UtilityThrow, UtilityType, WeaponId } from './types';
 import {
+  FlashBlind,
+  blindRemaining,
   buildWallMask,
   contactIntervals,
   contactsAt,
   describeContact,
+  flashBlinds,
   fovConesAt,
   hasLineOfSight,
 } from './vision';
@@ -44,6 +48,17 @@ type ThrowMethod = 'autoRunThrow' | 'manual';
 const ROUND_TIME = 115;
 
 let idCounter = 0;
+/** Heiton realismihuomautus reittilistaan (ilmaräjähdys, sammuminen). */
+function utilityNote(u: ResolvedUtility | undefined): string | null {
+  if (!u) return null;
+  if (u.type === 'molotov' && u.airburst) return 'räjähtää ilmassa – ei tulta';
+  if (u.type === 'molotov' && u.extinguishedAt !== undefined) {
+    return u.extinguishedAt <= u.landTime + 1e-6 ? 'savu estää syttymisen' : `sammuu savuun ${u.extinguishedAt.toFixed(1)} s`;
+  }
+  if ((u.type === 'flash' || u.type === 'he') && u.airburst) return `räjähtää ilmassa ${u.landTime.toFixed(1)} s`;
+  return null;
+}
+
 /** Tyhjä numerokenttä = undefined (raja puuttuu). */
 function parseOptional(v: string): number | undefined {
   if (v.trim() === '') return undefined;
@@ -197,6 +212,40 @@ export default function App() {
     return contactsAt(simPlayers, time, map, mapVision.mask);
   }, [simPlayers, time, map, mapVision, showVision]);
 
+  /** Heitot realistisin säännöin (sytyttimet, ilmaräjähdykset, savun sammuttamat molotovit). */
+  const utilities = useMemo(() => resolveUtilityEvents(simPlayers, map.unitsPerPixel), [simPlayers, map]);
+  /** Flashien sokaisut koko kierrokselta (vaatii seinämaskin näköyhteyteen). */
+  const blinds = useMemo<FlashBlind[]>(
+    () => (mapVision ? flashBlinds(simPlayers, map, mapVision.mask, utilities) : []),
+    [simPlayers, map, mapVision, utilities],
+  );
+  /** Jäljellä oleva sokaisu pelaajittain nykyhetkellä. */
+  const blinded = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const p of simPlayers) {
+      const rem = blindRemaining(blinds, p.id, time);
+      if (rem > 0) out[p.id] = rem;
+    }
+    return out;
+  }, [simPlayers, blinds, time]);
+  /** Milloin pelaajat kulkevat tai seisovat palavassa molotovissa. */
+  const fires = useMemo(() => fireExposures(simPlayers, utilities, map.unitsPerPixel), [simPlayers, utilities, map]);
+
+  /** Flashit räjähdyksittäin: kuka heitti ja ketkä sokaistuivat (myös ne, jotka eivät sokaisseet ketään). */
+  const flashGroups = useMemo(
+    () =>
+      utilities
+        .filter(u => u.type === 'flash')
+        .map(u => ({
+          key: `${u.playerId}:${u.wpIndex}`,
+          popTime: u.landTime,
+          flasherName: u.playerName,
+          victims: blinds.filter(b => b.flasherId === u.playerId && b.wpIndex === u.wpIndex),
+        }))
+        .sort((a, b) => a.popTime - b.popTime),
+    [utilities, blinds],
+  );
+
   /** Näkökartiot nykyhetkellä; raahauksen esikatselu huomioidaan. */
   const fovCones = useMemo(() => {
     if (!showFov || !mapVision) return [];
@@ -212,8 +261,9 @@ export default function App() {
             : p,
         )
       : simPlayers;
-    return fovConesAt(ps, time, map, mapVision.mask);
-  }, [simPlayers, time, map, mapVision, showFov, aimPreview]);
+    // sokaistu pelaaja ei näe mitään: kartiota ei piirretä
+    return fovConesAt(ps, time, map, mapVision.mask).filter(c => !blinded[c.playerId]);
+  }, [simPlayers, time, map, mapVision, showFov, aimPreview, blinded]);
 
   /** Kohtaamisvälit koko kierrokselle (aikajana + lista). */
   const contactIvs = useMemo(() => {
@@ -982,6 +1032,11 @@ export default function App() {
                   <span className="meta">
                     {p.waypoints.length - 1} pistettä ·{' '}
                     {routeEndTime(simPlayers.find(q => q.id === p.id) ?? p, map.unitsPerPixel).toFixed(0)} s
+                    {fires.some(f => f.playerId === p.id) && (
+                      <span className="warn-inline" title="Reitti kulkee palavan molotovin läpi">
+                        {' '}⚠
+                      </span>
+                    )}
                   </span>
                   <button
                     className="btn-del"
@@ -1298,6 +1353,11 @@ export default function App() {
                           style={{ background: UTILITIES[wp.utility.type].color }}
                         />
                         {UTILITIES[wp.utility.type].label}
+                        {utilityNote(utilities.find(u => u.playerId === selected.id && u.wpIndex === i)) && (
+                          <span className="util-note">
+                            {utilityNote(utilities.find(u => u.playerId === selected.id && u.wpIndex === i))}
+                          </span>
+                        )}
                         <button
                           className="btn-del"
                           title="Poista heitto"
@@ -1316,6 +1376,13 @@ export default function App() {
               <p className="hint">
                 Reitin kesto: {routeEndTime(simSelected ?? selected, map.unitsPerPixel).toFixed(1)} s
               </p>
+              {fires
+                .filter(f => f.playerId === selected.id)
+                .map((f, k) => (
+                  <p key={k} className="warn" title="Molotov tekee noin 40 hp/s vahinkoa">
+                    ⚠ Palavassa molotovissa {f.start.toFixed(1)}–{f.end.toFixed(1)} s ({f.ownerName}:n molotov)
+                  </p>
+                ))}
               <p className="hint">
                 Lähtöehto: pelaaja seisoo pisteessä, kunnes toinen pelaaja saapuu
                 pisteeseensä, heitto laskeutuu tai kello on tietty aika – sitten viiveen
@@ -1326,6 +1393,44 @@ export default function App() {
                 (odotus tai reitin loppu) suunnan voi kääntää raahaamalla valitun pisteen
                 valkoista kahvaa kartalla.
               </p>
+            </section>
+          )}
+
+          {flashGroups.length > 0 && (
+            <section>
+              <h2>Flashit</h2>
+              <ul className="contact-list">
+                {flashGroups.map(g => (
+                  <li
+                    key={g.key}
+                    title="Siirry flashin räjähdykseen"
+                    onClick={() => {
+                      setTime(g.popTime);
+                      setPlaying(false);
+                    }}
+                  >
+                    <div className="contact-row">
+                      <span className="contact-time">{g.popTime.toFixed(1)} s</span>
+                      <span>{g.flasherName}:n flash</span>
+                    </div>
+                    <div className="flash-victims">
+                      {g.victims.length === 0 ? (
+                        <span className="meta">ei sokaissut ketään</span>
+                      ) : (
+                        g.victims.map(v => (
+                          <span
+                            key={v.playerId}
+                            className={`flash-victim ${v.team}${v.teamFlash ? ' own' : ''}`}
+                            title={v.teamFlash ? 'Oman joukkueen pelaaja' : 'Vastustaja'}
+                          >
+                            {v.playerName} {v.duration.toFixed(1)} s{v.teamFlash ? ' (oma)' : ''}
+                          </span>
+                        ))
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
             </section>
           )}
 
@@ -1365,6 +1470,8 @@ export default function App() {
         <MapCanvas
           map={map}
           players={simPlayers}
+          utilities={utilities}
+          blinded={blinded}
           annotations={annotations}
           selectedAnnotationId={selectedAnnId}
           annotationColor={annColor}

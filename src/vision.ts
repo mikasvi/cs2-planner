@@ -1,5 +1,6 @@
 import { FOV_DEGREES, UTILITIES, stateAt, utilityEvents } from './sim';
-import { MapDef, Player } from './types';
+import { MapDef, Player, Team } from './types';
+import { ResolvedUtility, resolveUtilityEvents } from './utility';
 
 /**
  * Näkyvyysmaski johdetaan tutkakuvan alfakanavasta: pelattava alue on
@@ -175,6 +176,131 @@ export interface Contact {
 }
 
 /**
+ * Flashin sokaisu. Malli on yhteisön mittauksiin ja CS:GO:n koodista
+ * tunnettuihin raja-arvoihin perustuva likiarvo:
+ * - katsekulma flashiin: ≤ 53° täysi, ≤ 72° 80 %, ≤ 101° puolet,
+ *   selkä flashiin päin 10 %
+ * - etäisyys: täysi 300 yksikköön asti, sitten lineaarisesti nollaan
+ *   2000 yksikössä
+ * - seinä tai savu flashin ja pelaajan välissä estää sokaisun
+ */
+export const FLASH_MAX_BLIND_SEC = 4.9;
+export const FLASH_RANGE_UNITS = 2000;
+const FLASH_FULL_RANGE_UNITS = 300;
+/** Tätä lyhyempi sokaisu ei käytännössä haittaa. */
+const FLASH_MIN_BLIND_SEC = 0.25;
+/**
+ * Tutkakuvan seinäpikselin kohdalla (tai yllä, ilmassa) räjähtävä flash
+ * näkyy ohuen seinän yli: näin paksu seinä räjähdyskohdan ympärillä
+ * ohitetaan. Paksumpi seinä estää sokaisun.
+ */
+const FLASH_WALL_SKIP_UNITS = 64;
+
+/**
+ * Lähtöpiste flashin näkölinjalle: jos räjähdyskohta on seinän sisällä,
+ * siirrytään kohti pelaajaa seinän ulkopuolelle (enintään `maxSkipPx`).
+ * Palauttaa null, jos seinä on paksumpi.
+ */
+function flashOrigin(
+  mask: Uint8Array, w: number, h: number,
+  fx: number, fy: number, tx: number, ty: number, maxSkipPx: number,
+): { x: number; y: number } | null {
+  const wallAt = (x: number, y: number) => {
+    const ix = Math.round(x);
+    const iy = Math.round(y);
+    return ix < 0 || iy < 0 || ix >= w || iy >= h || mask[iy * w + ix] === 1;
+  };
+  if (!wallAt(fx, fy)) return { x: fx, y: fy };
+  const dist = Math.hypot(tx - fx, ty - fy);
+  if (dist < 1e-6) return null;
+  const ux = (tx - fx) / dist;
+  const uy = (ty - fy) / dist;
+  for (let d = 1; d <= Math.min(maxSkipPx, dist); d += 1) {
+    const x = fx + ux * d;
+    const y = fy + uy * d;
+    if (!wallAt(x, y)) return { x, y };
+  }
+  return null;
+}
+
+/** Sokaisun kesto sekunteina katsekulman (rad, 0 = suoraan flashiin) ja etäisyyden mukaan. */
+export function flashBlindDuration(angleRad: number, distUnits: number): number {
+  const deg = (Math.abs(angleRad) * 180) / Math.PI;
+  const angleFactor = deg <= 53 ? 1 : deg <= 72 ? 0.8 : deg <= 101 ? 0.5 : 0.1;
+  const distFactor =
+    distUnits <= FLASH_FULL_RANGE_UNITS
+      ? 1
+      : Math.max(0, 1 - (distUnits - FLASH_FULL_RANGE_UNITS) / (FLASH_RANGE_UNITS - FLASH_FULL_RANGE_UNITS));
+  const d = FLASH_MAX_BLIND_SEC * angleFactor * distFactor;
+  return d < FLASH_MIN_BLIND_SEC ? 0 : d;
+}
+
+export interface FlashBlind {
+  playerId: string;
+  playerName: string;
+  team: Team;
+  flasherId: string;
+  flasherName: string;
+  /** Flashin heittopiste (heittäjän reittipiste). */
+  wpIndex: number;
+  popTime: number;
+  duration: number;
+  end: number;
+  /** Oman joukkueen pelaaja sokaistui. */
+  teamFlash: boolean;
+}
+
+/** Kaikkien flashien sokaisut: kuka, kenen flashista, milloin ja kuinka kauan. */
+export function flashBlinds(
+  players: Player[], map: MapDef, mask: Uint8Array,
+  events: ResolvedUtility[] = resolveUtilityEvents(players, map.unitsPerPixel),
+): FlashBlind[] {
+  const smokeEvents = events.filter(e => e.type === 'smoke');
+  const smokeR = UTILITIES.smoke.radiusUnits / map.unitsPerPixel;
+  const out: FlashBlind[] = [];
+  for (const fl of events) {
+    if (fl.type !== 'flash') continue;
+    const t = fl.landTime;
+    const smokes = smokeEvents
+      .filter(e => t >= e.landTime && t < e.endTime)
+      .map(e => ({ x: e.to.x, y: e.to.y, r: smokeR }));
+    for (const p of players) {
+      const s = stateAt(p, t, map.unitsPerPixel);
+      if (!s) continue;
+      const origin = flashOrigin(
+        mask, map.width, map.height, fl.to.x, fl.to.y, s.x, s.y, FLASH_WALL_SKIP_UNITS / map.unitsPerPixel,
+      );
+      if (!origin || !hasLineOfSight(mask, map.width, map.height, origin.x, origin.y, s.x, s.y, smokes)) continue;
+      const dx = fl.to.x - s.x;
+      const dy = fl.to.y - s.y;
+      const dist = Math.hypot(dx, dy);
+      let angle = 0;
+      if (dist > 1e-6) {
+        angle = Math.atan2(dy, dx) - s.facing;
+        angle = Math.abs(Math.atan2(Math.sin(angle), Math.cos(angle)));
+      }
+      const duration = flashBlindDuration(angle, dist * map.unitsPerPixel);
+      if (duration <= 0) continue;
+      out.push({
+        playerId: p.id, playerName: p.name, team: p.team,
+        flasherId: fl.playerId, flasherName: fl.playerName, wpIndex: fl.wpIndex,
+        popTime: t, duration, end: t + duration, teamFlash: p.team === fl.team,
+      });
+    }
+  }
+  return out.sort((a, b) => a.popTime - b.popTime || b.duration - a.duration);
+}
+
+/** Jäljellä oleva sokaisu ajanhetkellä `t` (0 = ei sokaistu). */
+export function blindRemaining(blinds: FlashBlind[], playerId: string, t: number): number {
+  let rem = 0;
+  for (const b of blinds) {
+    if (b.playerId === playerId && t >= b.popTime && t < b.end) rem = Math.max(rem, b.end - t);
+  }
+  return rem;
+}
+
+/**
  * CT–T-parit, joilla on näköyhteys ajanhetkellä `time`, sekä tieto kumpi
  * katsoo kumpaa kohti (näkökenttä huomioiden).
  */
@@ -185,6 +311,7 @@ export function contactsAt(
   const ts = players.filter(p => p.team === 'T');
   if (cts.length === 0 || ts.length === 0) return [];
   const smokes = activeSmokesAt(players, time, map);
+  const blinds = flashBlinds(players, map, mask);
   const out: Contact[] = [];
   for (const c of cts) {
     const sc = stateAt(c, time, map.unitsPerPixel);
@@ -195,8 +322,8 @@ export function contactsAt(
       if (hasLineOfSight(mask, map.width, map.height, sc.x, sc.y, st.x, st.y, smokes)) {
         out.push({
           ctName: c.name, tName: t.name, ax: sc.x, ay: sc.y, bx: st.x, by: st.y,
-          ctSees: inFieldOfView(sc.x, sc.y, sc.facing, st.x, st.y),
-          tSees: inFieldOfView(st.x, st.y, st.facing, sc.x, sc.y),
+          ctSees: inFieldOfView(sc.x, sc.y, sc.facing, st.x, st.y) && blindRemaining(blinds, c.id, time) === 0,
+          tSees: inFieldOfView(st.x, st.y, st.facing, sc.x, sc.y) && blindRemaining(blinds, t.id, time) === 0,
         });
       }
     }
@@ -249,9 +376,9 @@ export function contactIntervals(
   const ts = players.filter(p => p.team === 'T');
   if (cts.length === 0 || ts.length === 0) return [];
 
-  const smokeEvents = players
-    .flatMap(p => utilityEvents(p, map.unitsPerPixel))
-    .filter(ev => ev.type === 'smoke');
+  const events = resolveUtilityEvents(players, map.unitsPerPixel);
+  const blinds = flashBlinds(players, map, mask, events);
+  const smokeEvents = events.filter(ev => ev.type === 'smoke');
   const smokesAt = (time: number): SightBlocker[] =>
     smokeEvents
       .filter(ev => time >= ev.landTime && time < ev.endTime)
@@ -268,8 +395,9 @@ export function contactIntervals(
           hasLineOfSight(mask, map.width, map.height, sc.x, sc.y, st.x, st.y, smokesAt(time));
         return {
           los,
-          ctSees: los && inFieldOfView(sc!.x, sc!.y, sc!.facing, st!.x, st!.y),
-          tSees: los && inFieldOfView(st!.x, st!.y, st!.facing, sc!.x, sc!.y),
+          // sokaistu pelaaja ei havaitse vastustajaa, vaikka tämä olisi näkökentässä
+          ctSees: los && inFieldOfView(sc!.x, sc!.y, sc!.facing, st!.x, st!.y) && blindRemaining(blinds, c.id, time) === 0,
+          tSees: los && inFieldOfView(st!.x, st!.y, st!.facing, sc!.x, sc!.y) && blindRemaining(blinds, t.id, time) === 0,
         };
       };
 
