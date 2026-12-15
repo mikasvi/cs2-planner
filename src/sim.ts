@@ -189,6 +189,24 @@ export function waypointFacing(wps: Player['waypoints'], i: number): number {
 }
 
 /**
+ * Missä kohtaa reittiä pelaaja on: `i` = viimeisin reittipiste, `f` = osuus
+ * matkasta seuraavaan pisteeseen (0 = seisoo pisteessä `i`).
+ */
+export function routeProgressAt(p: Player, time: number, unitsPerPixel: number): { i: number; f: number } | null {
+  const wps = p.waypoints;
+  if (wps.length === 0) return null;
+  const schedule = buildSchedule(p, unitsPerPixel);
+  for (let i = 0; i < wps.length; i++) {
+    if (time <= schedule[i].depart) return { i, f: 0 };
+    if (i < wps.length - 1 && time < schedule[i + 1].arrive) {
+      const segment = schedule[i + 1].arrive - schedule[i].depart;
+      return { i, f: segment <= 0 ? 0 : (time - schedule[i].depart) / segment };
+    }
+  }
+  return { i: wps.length - 1, f: 0 };
+}
+
+/**
  * Pelaajan sijainti, liiketila ja katsomissuunta ajanhetkellä `time`.
  * Liikkuessa pelaaja katsoo kulkusuuntaan; pisteessä seistessä pisteen
  * katsomissuuntaan. Suunta vaihtuu hetkessä (kääntymistä ei mallinneta).

@@ -13,6 +13,8 @@ import {
   buildWallBlocks,
   facingToRotationY,
 } from '../scene3d';
+import { NavGraph } from '../nav';
+import { NavHeightIndex, buildNavHeightIndex, navHeightAt, navMaxZNear, playerHeightAt, routeHeights } from '../navHeight';
 import { MapDef, Player, Team } from '../types';
 import { ResolvedUtility } from '../utility';
 import { Contact } from '../vision';
@@ -30,11 +32,15 @@ interface Props {
   blinded: Record<string, number>;
   contacts: Contact[];
   cameraMode: CameraMode;
+  /** Nav-verkko korkeuksia varten; ilman sitä kartta on tasainen. */
+  navGraph: NavGraph | null;
 }
 
 const TEAM_COLOR: Record<Team, string> = { CT: '#5aa2e8', T: '#e8b34b' };
 /** Seinäpalikoiden ruutukoko tutkakuvan pikseleinä. */
 const WALL_CELL_PX = 4;
+/** Seinäpalan enimmäispituus korkeuksia mitoitettaessa (px). */
+const WALL_SEGMENT_PX = 12;
 const ORBIT_FOV = 50;
 /** Ilmassa räjähtävän kranaatin korkeus (likiarvo). */
 const AIRBURST_HEIGHT_UNITS = 110;
@@ -99,7 +105,7 @@ function disposeObject(obj: THREE.Object3D) {
  * simulaation kuin 2D-kartta; muokkaus tehdään 2D-näkymässä.
  */
 export default function Map3D(props: Props) {
-  const { map, mapImage, mask } = props;
+  const { map, mapImage, mask, navGraph } = props;
   const wrapRef = useRef<HTMLDivElement>(null);
   const propsRef = useRef(props);
   propsRef.current = props;
@@ -140,14 +146,77 @@ export default function Map3D(props: Props) {
       groundMat.color.set('#ffffff');
       groundMat.alphaTest = 0.25;
     }
+    // korkeudet nav-verkosta: maailman y = (z - matalin lattia) / upp
+    const hIdx: NavHeightIndex | null = navGraph ? buildNavHeightIndex(navGraph) : null;
+    const baseZ = hIdx ? hIdx.minZ : 0;
+    const zToY = (z: number) => (z - baseZ) / upp;
+    /** Reittipisteiden korkeudet pelaajittain (lasketaan uudelleen, kun reitti muuttuu). */
+    const heightCache = new WeakMap<Player['waypoints'], number[]>();
+    const heightsFor = (pl: Player) => {
+      let hs = heightCache.get(pl.waypoints);
+      if (!hs && hIdx) {
+        hs = routeHeights(hIdx, pl.waypoints);
+        heightCache.set(pl.waypoints, hs);
+      }
+      return hs;
+    };
+    /** Pelaajan jalkojen korkeus maailmayksiköissä (3D). */
+    const playerY = (pl: Player, t: number) => {
+      const hs = heightsFor(pl);
+      return hIdx && hs ? zToY(playerHeightAt(hIdx, pl, t, upp, hs)) : 0;
+    };
+
+    // tasainen tutkakuva pohjalla; nav-verkon lattia nostettuna sen päälle
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(map.width, map.height), groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.position.copy(center);
+    ground.position.y = -0.6;
     scene.add(ground);
+    if (navGraph && hIdx) {
+      groundMat.opacity = 0.35;
+      groundMat.alphaTest = 0;
+      groundMat.depthWrite = false;
+      const pos: number[] = [];
+      const uv: number[] = [];
+      for (let i = 0; i < navGraph.n; i++) {
+        const c = navGraph.corners[i];
+        const z = navGraph.cornerZ[i];
+        const tris = c.length >= 4 ? [0, 1, 2, 0, 2, 3] : [0, 1, 2];
+        for (const k of tris) {
+          pos.push(c[k].x, zToY(z[k]), c[k].y);
+          uv.push(c[k].x / map.width, 1 - c[k].y / map.height);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      geo.computeVertexNormals();
+      const floorMat = new THREE.MeshLambertMaterial({
+        color: '#ffffff',
+        map: groundMat.map,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      });
+      if (!groundMat.map) floorMat.color.set('#3a4150');
+      scene.add(new THREE.Mesh(geo, floorMat));
+    }
 
     // seinät seinämaskin reunoista
     if (mask) {
-      const blocks = buildWallBlocks(mask, map.width, map.height, WALL_CELL_PX);
+      let blocks = buildWallBlocks(mask, map.width, map.height, WALL_CELL_PX);
+      // korkeuksien kanssa pitkät rivit pätkitään, jotta jokainen pala saa
+      // oman ympäristönsä korkeuden (muuten koko rivi nousisi korkeimman mukaan)
+      if (navGraph) {
+        blocks = blocks.flatMap(b => {
+          if (b.w <= WALL_SEGMENT_PX) return [b];
+          const parts = [];
+          for (let x = b.x; x < b.x + b.w; x += WALL_SEGMENT_PX) {
+            parts.push({ ...b, x, w: Math.min(WALL_SEGMENT_PX, b.x + b.w - x) });
+          }
+          return parts;
+        });
+      }
       const wallH = u(WALL_HEIGHT_UNITS);
       const walls = new THREE.InstancedMesh(
         new THREE.BoxGeometry(1, 1, 1),
@@ -156,11 +225,12 @@ export default function Map3D(props: Props) {
       );
       const m = new THREE.Matrix4();
       blocks.forEach((b, i) => {
-        m.compose(
-          new THREE.Vector3(b.x + b.w / 2, wallH / 2, b.y + b.h / 2),
-          new THREE.Quaternion(),
-          new THREE.Vector3(b.w, wallH, b.h),
-        );
+        // seinä ulottuu lähimmän korkeimman lattian yläpuolelle
+        const cx = b.x + b.w / 2;
+        const cy = b.y + b.h / 2;
+        const top = hIdx ? navMaxZNear(hIdx, cx, cy, Math.max(b.w, b.h) / 2 + 4) : null;
+        const h = (top !== null ? zToY(top) : 0) + wallH;
+        m.compose(new THREE.Vector3(cx, h / 2 - 0.6, cy), new THREE.Quaternion(), new THREE.Vector3(b.w, h, b.h));
         walls.setMatrixAt(i, m);
       });
       scene.add(walls);
@@ -168,6 +238,22 @@ export default function Map3D(props: Props) {
 
     // pelaajafiguurit, utilityt ja näkölinjat päivitetään joka ruudussa
     const figures = new Map<string, Figure>();
+    const footY = new Map<string, number>();
+    const footYByName = new Map<string, number>();
+    /** Utilityn heitto- ja laskeutumiskorkeus (3D). */
+    const utilHeights = new Map<string, { from: number; to: number }>();
+    const utilHeight = (ev: ResolvedUtility, key: string, players: Player[]) => {
+      let h = utilHeights.get(key);
+      if (!h) {
+        const pl = players.find(x => x.id === ev.playerId);
+        const hs = pl ? heightsFor(pl) : undefined;
+        const fromZ = hs?.[ev.wpIndex] ?? baseZ;
+        const toZ = hIdx ? navHeightAt(hIdx, ev.to.x, ev.to.y, fromZ, 40) ?? fromZ : baseZ;
+        h = { from: zToY(fromZ), to: zToY(toZ) };
+        utilHeights.set(key, h);
+      }
+      return h;
+    };
     const utilObjs = new Map<string, UtilityObjects>();
     const contactLines: THREE.Line[] = [];
     const dynamic = new THREE.Group();
@@ -242,6 +328,8 @@ export default function Map3D(props: Props) {
 
       // pelaajat
       const alive = new Set<string>();
+      footY.clear();
+      footYByName.clear();
       for (const pl of p.players) {
         const s = stateAt(pl, t, upp);
         if (!s) continue;
@@ -256,7 +344,10 @@ export default function Map3D(props: Props) {
           fig = makeFigure(pl);
           figures.set(pl.id, fig);
         }
-        fig.group.position.set(s.x, 0, s.y);
+        const fy = playerY(pl, t);
+        footY.set(pl.id, fy);
+        footYByName.set(pl.name, fy);
+        fig.group.position.set(s.x, fy, s.y);
         fig.group.rotation.y = facingToRotationY(s.facing);
         // nimet ja tekstit pysyvät pystyssä kierrosta riippumatta (spritet)
         fig.ring.visible = pl.id === p.selectedId;
@@ -291,6 +382,8 @@ export default function Map3D(props: Props) {
       const liveUtils = new Set<string>();
       for (const ev of p.utilities) {
         const key = `${ev.playerId}:${ev.wpIndex}:${ev.type}`;
+        const hKey = `${key}:${ev.from.x.toFixed(1)},${ev.from.y.toFixed(1)}>${ev.to.x.toFixed(1)},${ev.to.y.toFixed(1)}`;
+        const uh = utilHeight(ev, hKey, p.players);
         liveUtils.add(key);
         let o = utilObjs.get(key);
         if (!o) {
@@ -310,8 +403,8 @@ export default function Map3D(props: Props) {
               };
           // käden korkeudelta kaarena maahan; ilmaräjähdys päättyy räjähdyskorkeudelle
           const f = el / flight;
-          const endH = ev.airburst ? u(AIRBURST_HEIGHT_UNITS) : 0;
-          const y = u(EYE_HEIGHT_UNITS) * (1 - f) + endH * f + arcHeight(f, u(THROW_APEX_UNITS));
+          const endH = uh.to + (ev.airburst ? u(AIRBURST_HEIGHT_UNITS) : 0);
+          const y = (uh.from + u(EYE_HEIGHT_UNITS)) * (1 - f) + endH * f + arcHeight(f, u(THROW_APEX_UNITS));
           o.grenade.position.set(pos.x, y, pos.y);
         }
         const fx = o.effect;
@@ -322,7 +415,7 @@ export default function Map3D(props: Props) {
           if (fx.visible) {
             const grow = Math.min(1, 0.3 + since / 1.2);
             fx.scale.set(grow, grow * 0.75, grow);
-            fx.position.set(ev.to.x, r * 0.75 * grow * 0.85, ev.to.y);
+            fx.position.set(ev.to.x, uh.to + r * 0.75 * grow * 0.85, ev.to.y);
             (fx.material as THREE.MeshLambertMaterial).opacity = Math.min(0.93, (ev.endTime - t) / 1.5);
           }
         } else if (ev.type === 'molotov') {
@@ -330,7 +423,7 @@ export default function Map3D(props: Props) {
           if (fx.visible) {
             const flicker = 0.85 + 0.15 * Math.sin(t * 23) * Math.sin(t * 7.3);
             fx.scale.set(1, 1 + flicker * 2, 1);
-            fx.position.set(ev.to.x, u(5) * (1 + flicker * 2), ev.to.y);
+            fx.position.set(ev.to.x, uh.to + u(5) * (1 + flicker * 2), ev.to.y);
             (fx.material as THREE.MeshBasicMaterial).opacity = 0.55 + 0.25 * flicker;
           }
         } else {
@@ -341,7 +434,7 @@ export default function Map3D(props: Props) {
             const k = since / life;
             const size = (ev.type === 'flash' ? u(140) : r) * (0.25 + 0.75 * k);
             fx.scale.setScalar(size);
-            fx.position.set(ev.to.x, ev.airburst ? u(AIRBURST_HEIGHT_UNITS) : u(18), ev.to.y);
+            fx.position.set(ev.to.x, uh.to + (ev.airburst ? u(AIRBURST_HEIGHT_UNITS) : u(18)), ev.to.y);
             (fx.material as THREE.MeshBasicMaterial).opacity = 1 - k;
           }
         }
@@ -366,8 +459,8 @@ export default function Map3D(props: Props) {
           dynamic.add(line);
         }
         const pos = line.geometry.getAttribute('position') as THREE.BufferAttribute;
-        pos.setXYZ(0, c.ax, eye, c.ay);
-        pos.setXYZ(1, c.bx, eye, c.by);
+        pos.setXYZ(0, c.ax, eye + (footYByName.get(c.ctName) ?? 0), c.ay);
+        pos.setXYZ(1, c.bx, eye + (footYByName.get(c.tName) ?? 0), c.by);
         pos.needsUpdate = true;
         line.geometry.computeBoundingSphere();
         const mat = line.material as THREE.LineBasicMaterial;
@@ -391,7 +484,7 @@ export default function Map3D(props: Props) {
       if (mode === 'eyes' && s) {
         controls.enabled = false;
         camera.fov = VERTICAL_FOV_DEGREES;
-        const eye = u(EYE_HEIGHT_UNITS);
+        const eye = u(EYE_HEIGHT_UNITS) + (footY.get(sel!.id) ?? 0);
         camera.position.set(s.x, eye, s.y);
         camera.lookAt(s.x + Math.cos(s.facing) * 100, eye, s.y + Math.sin(s.facing) * 100);
       } else {
@@ -399,12 +492,12 @@ export default function Map3D(props: Props) {
         camera.fov = ORBIT_FOV;
         if (lastMode === 'eyes') {
           // silmistä palatessa kamera takaisin pelaajan taakse yläviistoon
-          const target = s ? new THREE.Vector3(s.x, 0, s.y) : center;
+          const target = s ? new THREE.Vector3(s.x, footY.get(sel!.id) ?? 0, s.y) : center;
           controls.target.copy(target);
-          camera.position.set(target.x - u(500), u(700), target.z + u(500));
+          camera.position.set(target.x - u(500), target.y + u(700), target.z + u(500));
         }
         if (mode === 'follow' && s) {
-          const target = new THREE.Vector3(s.x, 0, s.y);
+          const target = new THREE.Vector3(s.x, footY.get(sel!.id) ?? 0, s.y);
           if (lastMode === 'follow') camera.position.add(target.clone().sub(lastTarget));
           controls.target.copy(target);
           lastTarget.copy(target);
@@ -444,7 +537,7 @@ export default function Map3D(props: Props) {
       renderer.dispose();
       el.removeChild(renderer.domElement);
     };
-  }, [map, mapImage, mask]);
+  }, [map, mapImage, mask, navGraph]);
 
   return <div ref={wrapRef} className="canvas-wrap map3d" />;
 }

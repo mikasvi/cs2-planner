@@ -21,7 +21,8 @@ Finnish.
   extinguishing molotovs, warnings for routes through fire
 - **3D view (prototype):** Three.js scene with extruded walls, player
   figures, volumetric smokes, fire and flashes; orbit, follow and
-  first-person camera. Loaded lazily as a separate bundle
+  first-person camera. Floor heights, stairs and stacked levels come from
+  the nav mesh (barycentric interpolation, layer-aware lookup). Loaded lazily as a separate bundle
 - **Editing:** undo/redo, zoom and pan, map annotations (text, arrows,
   areas, freehand) with optional visibility time windows
 - **How it was made:** a personal project, developed with Claude Code as an AI
@@ -110,8 +111,10 @@ simulointiin ylhäältä päin nähtävällä kartalla.
   seinämaskista, pelaajat figuureina katsomissuunnan mukaan, savut, tulet,
   välähdykset ja lentävät kranaatit sekä näkölinjat. Kamerana vapaa kierto,
   valitun pelaajan seuraaminen tai **pelaajan silmin** (CS2:n näkökenttä).
-  Kartta on vielä tasainen (korkeuksia ei tunneta), ja muokkaus tehdään
-  2D-näkymässä
+  Korkeudet tulevat nav-verkosta: lattiat ja portaat ovat oikeilla
+  korkeuksillaan, pelaajat nousevat portaita reittiään pitkin, eivätkä
+  päällekkäiset kerrokset (silta ja alikulku) sekoitu. Seinät ja näkölinjat
+  ovat vielä tutkakuvasta johdettuja, ja muokkaus tehdään 2D-näkymässä
 - Kartta-annotaatiot: teksti, nuoli, alue (ympyrä) ja vapaa kynäviiva
   kuudella värillä. Merkinnän voi siirtää raahaamalla, poistaa Deletellä ja
   rajata näkymään vain tiettynä aikavälinä (esim. "savu tähän" 10–20 s).
@@ -138,7 +141,7 @@ Vitest-testit kattavat aikataulutuksen ja katsomissuunnan (`src/sim.test.ts`),
 synkronointiliipaisimet ketjuineen ja kehineen (`src/sync.test.ts`),
 kumoamishistorian (`src/history.test.ts`), kartta-annotaatiot
 (`src/annotations.test.ts`) sekä sytyttimet, sokaisun ja molotovit
-(`src/utility.test.ts`) ja 3D-näkymän apufunktiot (`src/scene3d.test.ts`)
+(`src/utility.test.ts`) 3D-näkymän apufunktiot (`src/scene3d.test.ts`) ja nav-verkon korkeudet (`src/navHeight.test.ts`)
 sekä reitinhaun, näkölinjat, näkökartiot ja epäsymmetriset kohtaamiset
 (`src/pathfind.test.ts`).
 

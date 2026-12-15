@@ -1513,6 +1513,7 @@ export default function App() {
               blinded={blinded}
               contacts={contacts}
               cameraMode={cameraMode}
+              navGraph={navGraph}
             />
           </Suspense>
         ) : (

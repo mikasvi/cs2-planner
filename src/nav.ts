@@ -35,6 +35,8 @@ export interface NavGraph {
   z: Float64Array;
   /** alueen kulmat pikseleinä (osumatestiin) */
   corners: { x: number; y: number }[][];
+  /** kulmien korkeudet peliyksikköinä (samassa järjestyksessä kuin `corners`) */
+  cornerZ: number[][];
   edges: { to: number; cost: number }[][];
   /**
    * Nav-alueiden unioni rasteroituna: 1 = alueiden ulkopuolella (este).
@@ -70,6 +72,7 @@ export function buildNavGraph(json: unknown, map: MapDef): NavGraph {
   const cy = new Float64Array(n);
   const z = new Float64Array(n);
   const corners: { x: number; y: number }[][] = new Array(n);
+  const cornerZ: number[][] = new Array(n);
   const idToIdx = new Map<number, number>();
 
   file.areas.forEach((a, i) => {
@@ -85,6 +88,7 @@ export function buildNavGraph(json: unknown, map: MapDef): NavGraph {
       sz += p[2];
       return px;
     });
+    cornerZ[i] = a.points.map(p => p[2]);
     const k = a.points.length || 1;
     cx[i] = sx / k;
     cy[i] = sy / k;
@@ -130,11 +134,11 @@ export function buildNavGraph(json: unknown, map: MapDef): NavGraph {
     }
   }
 
-  return { n, ids, cx, cy, z, corners, edges, walkMask, width: map.width, height: map.height };
+  return { n, ids, cx, cy, z, corners, cornerZ, edges, walkMask, width: map.width, height: map.height };
 }
 
 /** Piste 2D-monikulmion sisällä (ray casting). */
-function pointInPolygon(pts: { x: number; y: number }[], x: number, y: number): boolean {
+export function pointInPolygon(pts: { x: number; y: number }[], x: number, y: number): boolean {
   let inside = false;
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
     const a = pts[i];
