@@ -29,6 +29,9 @@ function normalizeMeta(m: TacticMeta | undefined): TacticMeta {
   if (m.side === 'T' || m.side === 'CT') out.side = m.side;
   if (Array.isArray(m.tags)) out.tags = m.tags.filter((t): t is string => typeof t === 'string');
   if (typeof m.notes === 'string') out.notes = m.notes;
+  if (m.odds && typeof m.odds.pT === 'number' && typeof m.odds.pCt === 'number') {
+    out.odds = { pT: m.odds.pT, pCt: m.odds.pCt };
+  }
   if (typeof m.createdAt === 'number') out.createdAt = m.createdAt;
   if (typeof m.updatedAt === 'number') out.updatedAt = m.updatedAt;
   return out;

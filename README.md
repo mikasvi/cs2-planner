@@ -30,6 +30,9 @@ round. The user interface and the rest of this document are in Finnish.
 - **Health and damage:** HP carries through the round. HE grenades
   (distance falloff, armor, walls), molotov fire and earlier duels all
   reduce it, and a weakened player starts the next duel with what is left
+- **Round odds:** Monte Carlo over the whole round (500 samples): all
+  duels fire shot by shot on shared HP with grenade damage in between,
+  giving win probability, survival chance and expected kills per player
 - **Round resolution:** a death from any source freezes the player,
   removes them from vision and utility and fires triggers waiting on them.
   The round is re-simulated until deaths and damage reach a fixed point
@@ -60,7 +63,7 @@ toistetaan aikajanalla ylhäältä 2D-kartalla tai 3D-näkymässä. Sovellus
 arvioi, kuka näkee kenet ensin, kuka voittaa kunkin kaksintaistelun ja miten
 kaatumiset muuttavat loppukierrosta.
 
-Versio 0.31. Kehityksen vaiheet ja jatkoideat ovat tiedostossa
+Versio 0.32. Kehityksen vaiheet ja jatkoideat ovat tiedostossa
 [SUUNNITELMA.md](SUUNNITELMA.md).
 
 ## Ominaisuudet
@@ -115,6 +118,22 @@ Versio 0.31. Kehityksen vaiheet ja jatkoideat ovat tiedostossa
   siihen, kuka näkee kenet. Esteet päätellään nav-verkosta, tai käytetään
   oikeaa karttageometriaa, jos se on haettu (ks. alla). Savut katkaisevat
   näkölinjan
+- **Näkökenttäkartiot 3D:nä:** kartio näyttää alueen, jolla samalla tasolla
+  tai kerroksen ylempänä seisovan pelaajan pää näkyy. Säteet pysähtyvät
+  seiniin ja laatikoiden kylkiin, mutta eivät ylämäkeen. Nav-arviolla
+  kartio on seinämaskin ja 3D:n lyhyempi: maski pitää rakennukset kiinni,
+  ja 3D lisää korkeammat tasot ja korokkeet. Oikealla geometrialla
+  ikkunoista näkee
+
+### Kierroksen ennuste
+
+- **Kierroksen ennuste** -osio arpoo kierroksen 500 kertaa ja näyttää,
+  kuinka usein kumpikin joukkue kaataa kaikki vastustajat. Lisäksi se
+  näyttää, kuinka usein kumpikaan ei kaadu kokonaan (pommi ja aika eivät
+  ole mallissa), selviytyjien keskimäärän sekä pelaajakohtaisen
+  selviytymistodennäköisyyden ja tappojen keskimäärän
+- Tallennettaessa ennuste tallentuu taktiikan mukana, ja pelikirjan kortti
+  näyttää sen, joten taktiikoita voi vertailla
 
 ### Kaksintaistelut ja kaatumiset
 
@@ -214,7 +233,8 @@ komennolla `npm run build`.
      antaa heittosuunnan.
 6. Paina ▶ aikajanalta. Liukusäätimellä voi kelata mihin tahansa hetkeen.
 7. Lue tulokset: **Kohtaamiset**-lista kertoo, kuka näki ensin ja kuka
-   todennäköisesti voittaa, **Flashit**-lista ketkä kukin flash sokaisi, ja
+   todennäköisesti voittaa, **Kierroksen ennuste** koko kierroksen
+   voittotodennäköisyyden, **Flashit**-lista ketkä kukin flash sokaisi, ja
    aikajanan merkit näyttävät kohtaamiset ja tapot.
 8. **3D**-nappi avaa 3D-näkymän. Kameratila valitaan vierestä.
 9. **Merkinnät**-osiosta valitaan piirtotyökalu ja väri.
@@ -227,7 +247,7 @@ komennolla `npm run build`.
 npm test
 ```
 
-111 Vitest-testiä kattavat muun muassa:
+121 Vitest-testiä kattavat muun muassa:
 
 - aikataulutuksen, katsomissuunnan ja liipaisimet (`sim`, `sync`)
 - reitinhaun, näkölinjat, näkökartiot ja kohtaamiset (`pathfind`)
@@ -240,6 +260,7 @@ npm test
   kaatumisineen (`duel`, `damage`, `round`)
 - kumoamishistorian ja annotaatiot (`history`, `annotations`)
 - pelikirjan suodatuksen, tuonnin ja jakolinkin (`playbook`)
+- kierroksen Monte Carlon ja 3D-näkökartiot (`roundOdds`, `vision3d`)
 
 ## Rakenne
 
@@ -259,6 +280,7 @@ npm test
 | `src/navHeight.ts`, `src/navGeometry.ts` | Korkeudet ja esteet nav-verkosta |
 | `src/bvh.ts`, `src/sight3d.ts` | Säteenseuranta ja 3D-näkölinjat |
 | `src/duel.ts`, `src/damage.ts`, `src/round.ts` | Kaksintaistelut, vahinko ja HP sekä kierroksen ratkaisu |
+| `src/roundOdds.ts` | Kierroksen voittotodennäköisyys (Monte Carlo) |
 | `src/playbook.ts`, `src/storage.ts` | Pelikirja, tallennus, vienti ja tuonti sekä jakolinkki |
 | `tools/` | Tutkakuvien haku sekä nav-verkon, geometrian ja demojen muunnos (Python) |
 
@@ -352,6 +374,24 @@ lähteestä:
 
 Arvot ovat likiarvoja CS2:n arvoista.
 
+### Kierroksen ennusteen malli
+
+Kierroksen ratkaisu näyttää yhden edustavan kulun, jossa jokainen
+kaksintaistelu päättyy todennäköisimmin. Ennuste arpoo saman kierroksen 500
+kertaa:
+
+- Kohtaamiset lasketaan kerran tilanteesta, jossa kukaan ei kaadu.
+- Kaikkien kohtaamisten laukaukset ammutaan aikajärjestyksessä yhteisellä
+  HP:lla, ja HE- ja tulivahingot tulevat väliin omina hetkinään.
+- Kaatunut ei ammu eikä heitä, eikä häneen ammuta, ja hänen kohtaamisensa
+  päättyvät. Pelaaja, joka selviää yhdestä kaksintaistelusta heikentyneenä,
+  on siis seuraavassa heikompi.
+- Voittaja on joukkue, joka kaataa kaikki vastustajat ensin.
+
+Rajoitus: liipaisimia, jotka odottavat kaatumista, ei arvota otoksittain,
+koska kohtaamiset ovat kiinteät. Kaatumisen jälkeen alkavat reitit näkyvät
+vain kierroksen ratkaisussa. Samalla syötteellä tulos on aina sama.
+
 ### Demon tuonti
 
 CS2:n `.dem`-tiedostot ovat Source 2 -protobuf-muotoa, joita ei jäsennetä
@@ -385,8 +425,11 @@ Mirage-esimerkki).
   ≤ 101° puolet, selin 10 %; täysi teho 300 yksikköön, ei vaikutusta 2000
   yksikön jälkeen) perustuvat yhteisön mittauksiin, ja osittainen sokaisu
   lasketaan analyysissä täydeksi.
-- **Näkökenttäkartiot** 2D-kartalla lasketaan vielä seinämaskista, vaikka
-  kohtaamiset lasketaan 3D:nä.
+- **Näkökenttäkartiot:** 3D-kartion säteet kulkevat vaakasuoraan silmien ja
+  kerrosta ylemmän pään korkeudella. Se ei siis näytä, että korokkeen
+  takana samalla tasolla seisova jää piiloon, tai että alempana olevan
+  lattian pelaajat näkyvät kaiteen yli. Nav-arviolla kartio ei koskaan ole
+  2D-kartiota pidempi.
 
 ## Huomioita
 

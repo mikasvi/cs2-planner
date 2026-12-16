@@ -28,6 +28,11 @@ export interface RoundResult {
   deathInfo: Map<string, Death>;
   /** Kuinka monta kierrosta laskettiin. */
   passes: number;
+  /**
+   * Ensimmäinen kierros ilman kaatumisia: kaikki mahdolliset kohtaamiset ja
+   * heittojen vahingot. Kierroksen Monte Carlo (roundOdds.ts) arpoo näistä.
+   */
+  base: { players: Player[]; intervals: ContactInterval[]; environment: DamageEvent[] };
 }
 
 /** Ratkaisukierrosten enimmäismäärä. */
@@ -48,6 +53,7 @@ export function resolveRound(
   /** Kohtaamisen pisin havaittu loppu: tappavan kohtaamisen näköyhteys päättyy kaatumiseen. */
   const ends = new Map<string, number>();
   let result: RoundResult | null = null;
+  let base: RoundResult['base'] | null = null;
 
   for (let pass = 1; pass <= MAX_ROUND_PASSES; pass++) {
     const withDeaths = players.map(p => {
@@ -57,6 +63,7 @@ export function resolveRound(
     const plan = resolveTriggers(withDeaths, unitsPerPixel);
     const intervals = intervalsFor(plan.players);
     const env = environmentFor(plan.players);
+    if (!base) base = { players: plan.players, intervals, environment: env };
 
     // HP kohtaamisen alussa: tämän kierroksen heitot + edellisen kierroksen osumat
     const known = [...env, ...prevDuelDamage];
@@ -88,6 +95,7 @@ export function resolveRound(
       deaths: new Map([...next].map(([id, d]) => [id, d.at])),
       deathInfo: next,
       passes: pass,
+      base,
     };
 
     const stable =

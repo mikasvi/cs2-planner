@@ -119,6 +119,8 @@ export interface TacticMeta {
   /** Pienillä kirjaimilla, esim. "a-execute", "eco". */
   tags?: string[];
   notes?: string;
+  /** Voittotodennäköisyys tallennushetkellä (pelikirjan vertailuun). */
+  odds?: { pT: number; pCt: number };
   /** Millisekunteina (Date.now()). */
   createdAt?: number;
   updatedAt?: number;

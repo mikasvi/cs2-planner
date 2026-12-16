@@ -14,6 +14,7 @@ import { FlashList } from './components/sidebar/FlashList';
 import { MapSection } from './components/sidebar/MapSection';
 import { PlayersSection } from './components/sidebar/PlayersSection';
 import { RouteEdits, RoutePanel, ThrowMethod } from './components/sidebar/RoutePanel';
+import { RoundOddsSection } from './components/sidebar/RoundOddsSection';
 import { TacticSection } from './components/sidebar/TacticSection';
 import { describeBlow } from './damage';
 import { DemoRound, demoStateAt, demoTrailAt, parseDemoFile } from './demo';
@@ -118,6 +119,7 @@ export default function App() {
     map,
     mapVision,
     sight,
+    navApprox: geometry?.source === 'nav',
     showVision,
     showFov,
     time,
@@ -373,7 +375,8 @@ export default function App() {
     if (!name) return;
     if (savedNames.includes(name) && name !== loadName &&
       !window.confirm(`Pelikirjassa on jo taktiikka "${name}". Korvataanko se?`)) return;
-    saveProject({ name, mapId, players, annotations, meta });
+    const odds = sim.odds ? { pT: sim.odds.pT, pCt: sim.odds.pCt } : undefined;
+    saveProject({ name, mapId, players, annotations, meta: { ...meta, odds } });
     setSavedKey(contentKey(mapId, { players, annotations }, meta));
     refreshStore();
     setLoadName(name);
@@ -604,6 +607,8 @@ export default function App() {
           )}
 
           {sim.flashGroups.length > 0 && <FlashList groups={sim.flashGroups} onJump={jumpTo} />}
+
+          {sim.odds && <RoundOddsSection odds={sim.odds} players={simPlayers} />}
 
           {showVision && sim.contactIvs.length > 0 && (
             <ContactList intervals={sim.contactIvs} duelByContact={sim.duelByContact} onJump={jumpTo} />

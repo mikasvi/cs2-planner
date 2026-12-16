@@ -99,7 +99,7 @@ function stableStringify(v: unknown): string {
 
 /** Sisältö vertailuun ilman aikaleimoja (sama taktiikka ei tuo kopiota). */
 export function contentKey(p: Project): string {
-  const { createdAt: _c, updatedAt: _u, ...meta } = p.meta ?? {};
+  const { createdAt: _c, updatedAt: _u, odds: _o, ...meta } = p.meta ?? {};
   return stableStringify({ mapId: p.mapId, players: p.players, annotations: p.annotations ?? [], meta });
 }
 
@@ -190,7 +190,7 @@ async function pipe(bytes: Uint8Array<ArrayBuffer>, stream: CompressionStream | 
 
 /** Taktiikka pakattuna osoitteeseen sopivaksi merkkijonoksi. Aikaleimat jätetään pois. */
 export async function encodeShare(p: Project): Promise<string> {
-  const { createdAt: _c, updatedAt: _u, ...meta } = p.meta ?? {};
+  const { createdAt: _c, updatedAt: _u, odds: _o, ...meta } = p.meta ?? {};
   const payload = roundNumbers({
     name: p.name, mapId: p.mapId, players: p.players, annotations: p.annotations ?? [],
     ...(Object.keys(meta).length ? { meta } : {}),

@@ -133,6 +133,58 @@ export function visibilityCone(
   return points;
 }
 
+/** Toinen kartiosäde kulkee tämän verran silmien yläpuolella (kerroksen ylempänä seisovan pää). */
+export const CONE_UPPER_RAY_UNITS = 64;
+
+/**
+ * Näkökartio 3D-geometriasta. Kunkin suunnan säteitä on kaksi, ja niistä
+ * pidempi ratkaisee: toinen kulkee vaakasuoraan silmien korkeudella, ja
+ * toinen `CONE_UPPER_RAY_UNITS` ylempänä, eli korokkeella tai kerrosta
+ * ylempänä seisovan pelaajan pään korkeudella. Säteet pysähtyvät vain
+ * pystypintoihin (seinät, laatikoiden kyljet), joten ikkunoista ja matalien
+ * esteiden yli näkee eikä ylämäki katkaise kartiota. Savut rajataan kuten
+ * 2D-kartiossa ja säde kartan reunaan.
+ */
+export function visibilityCone3D(
+  sight: Pick<Sight3D, 'firstHit'>, width: number, height: number,
+  x: number, y: number, eyeZ: number, facing: number,
+  smokes: SightBlocker[],
+  fovDeg = FOV_DEGREES,
+): { x: number; y: number }[] {
+  const half = (fovDeg * Math.PI) / 360;
+  const rays = Math.max(2, Math.ceil(fovDeg / CONE_RAY_SPACING_DEG));
+  const points = [{ x, y }];
+  const insideSmoke = smokes.some(s => Math.hypot(x - s.x, y - s.y) < s.r);
+  for (let r = 0; r <= rays; r++) {
+    const a = facing - half + (2 * half * r) / rays;
+    const dx = Math.cos(a);
+    const dy = Math.sin(a);
+    let dist = 0;
+    if (!insideSmoke) {
+      // matka kartan reunaan
+      const tx = dx > 1e-9 ? (width - x) / dx : dx < -1e-9 ? -x / dx : Infinity;
+      const ty = dy > 1e-9 ? (height - y) / dy : dy < -1e-9 ? -y / dy : Infinity;
+      const maxDist = Math.max(0, Math.min(tx, ty));
+      const ex = x + dx * maxDist;
+      const ey = y + dy * maxDist;
+      const up = eyeZ + CONE_UPPER_RAY_UNITS;
+      dist = maxDist * Math.max(sight.firstHit(x, y, eyeZ, ex, ey, eyeZ, true), sight.firstHit(x, y, up, ex, ey, up, true));
+      // savu: säteen ja ympyrän ensimmäinen leikkaus
+      for (const s of smokes) {
+        const fx = x - s.x;
+        const fy = y - s.y;
+        const bq = fx * dx + fy * dy;
+        const disc = bq * bq - (fx * fx + fy * fy - s.r * s.r);
+        if (disc < 0) continue;
+        const hit = -bq - Math.sqrt(disc);
+        if (hit >= 0 && hit < dist) dist = hit;
+      }
+    }
+    points.push({ x: x + dx * dist, y: y + dy * dist });
+  }
+  return points;
+}
+
 export interface FovCone {
   playerId: string;
   team: Player['team'];
@@ -141,9 +193,22 @@ export interface FovCone {
 
 /** Kaikkien pelaajien näkökartiot ajanhetkellä `time`. */
 export function fovConesAt(
-  players: Player[], time: number, map: MapDef, mask: Uint8Array,
+  players: Player[], time: number, map: MapDef, mask: Uint8Array, sight?: Sight3D,
+  /**
+   * Geometria on nav-verkosta päätelty arvio, jossa rakennusten sisustat ovat
+   * tyhjiä: kartio on silloin 2D-maskin ja 3D:n lyhyempi (maski pitää seinät,
+   * 3D lisää korokkeet ja laatikot). Oikealla geometrialla käytetään 3D:tä.
+   */
+  navApprox = false,
 ): FovCone[] {
   const smokes = activeSmokesAt(players, time, map);
+  const coneFor = (p: Player, x: number, y: number, facing: number) => {
+    const flat = visibilityCone(mask, map.width, map.height, x, y, facing, smokes);
+    if (!sight) return flat;
+    const deep = visibilityCone3D(sight, map.width, map.height, x, y, sight.eyeZ(p, time), facing, smokes);
+    if (!navApprox) return deep;
+    return flat.map((a, k) => (Math.hypot(a.x - x, a.y - y) <= Math.hypot(deep[k].x - x, deep[k].y - y) ? a : deep[k]));
+  };
   const out: FovCone[] = [];
   for (const p of players) {
     if (!aliveAt(p, time)) continue;
@@ -152,7 +217,7 @@ export function fovConesAt(
     out.push({
       playerId: p.id,
       team: p.team,
-      points: visibilityCone(mask, map.width, map.height, s.x, s.y, s.facing, smokes),
+      points: coneFor(p, s.x, s.y, s.facing),
     });
   }
   return out;

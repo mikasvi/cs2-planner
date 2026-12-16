@@ -47,6 +47,8 @@ export interface DamageEvent {
   byTeam: Team;
   /** Kaksintaistelun avain (ks. duelKey), jos vahinko tuli siitä. */
   duelKey?: string;
+  /** Heiton lähtöhetki (HE ja tuli): kaatunut heittäjä ei heitä. */
+  throwTime?: number;
 }
 
 /** HE:n vahinko etäisyydellä `distUnits` (ennen panssaria). */
@@ -68,7 +70,7 @@ export function environmentDamage(
 
   for (const ev of events) {
     const thrower = byId.get(ev.playerId);
-    const by = { byId: ev.playerId, byName: ev.playerName, byTeam: ev.team };
+    const by = { byId: ev.playerId, byName: ev.playerName, byTeam: ev.team, throwTime: ev.throwTime };
 
     if (ev.type === 'he') {
       const t = ev.landTime;

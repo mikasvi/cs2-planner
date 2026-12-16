@@ -67,11 +67,11 @@ export const ARMORS: Record<ArmorLevel, string> = {
   none: 'Ei panssaria',
 };
 /** Reaktioajan hajonta (s). */
-const REACTION_SD_SEC = 0.05;
+export const REACTION_SD_SEC = 0.05;
 /** Toistojen määrä tulosta kohden. */
 const TRIALS = 400;
 /** Sarjan rekyyli nollautuu, kun laukausten väli on vähintään tämä (s). */
-const SPRAY_RESET_SEC = 0.4;
+export const SPRAY_RESET_SEC = 0.4;
 
 export type ShotHit = 'head' | 'body' | 'miss';
 
@@ -112,7 +112,7 @@ export interface DuelResult {
 export const duelKey = (d: { ctId: string; tId: string; start: number }) => `${d.ctId}|${d.tId}|${d.start}`;
 
 /** Siemennetty satunnaisluku (mulberry32). */
-function rng(seed: number) {
+export function rng(seed: number) {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -123,7 +123,7 @@ function rng(seed: number) {
   };
 }
 
-function hashString(s: string): number {
+export function hashString(s: string): number {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
   return h >>> 0;

@@ -128,7 +128,7 @@ Kun tämä toimii luotettavasti, uudet ominaisuudet on helpompi lisätä.
       awpy:n latauspalvelin 403 → tools/vphys2tri.py purkaa geometrian omasta CS2:sta
 - [ ] Varmista 3D-näkölinjat oikealla geometrialla (näkymättömät clip-seinät?) ja
       vertaa nav-arviota siihen
-- [ ] Näkökenttäkartiot (2D-kartta) 3D-geometriasta
+- [x] Näkökenttäkartiot (2D-kartta) 3D-geometriasta (v0.32)
 - [x] **v0.28:** 3D vaihe 4 – kaksintaistelumalli (reaktioaika, tulinopeus,
       panssari, pääosumat, etäisyys, rekyyli, liike) ja laukaukset 2D/3D:ssä;
       kaatunut ei ammu muissa kohtaamisissa
@@ -141,6 +141,11 @@ Kun tämä toimii luotettavasti, uudet ominaisuudet on helpompi lisätä.
 - [x] **v0.31:** pelikirja: puoli, tagit ja muistiinpanot; suodatus ja haku;
       monistus; koko pelikirjan vienti ja tuonti ilman ylikirjoitusta;
       jakolinkki (pakattu taktiikka osoitteen #-osassa, ei palvelinta)
+- [x] **v0.32:** kierroksen voittotodennäköisyys Monte Carlolla (kaksintaistelut
+      samanaikaisesti yhteisellä HP:lla, HE ja tuli välissä); selviytyminen ja
+      tapot pelaajittain; ennuste pelikirjan kortissa; näkökenttäkartiot
+      3D-geometriasta (vain pystypinnat, kaksi säteen korkeutta)
+- [ ] Kierroksen ennuste myös kaatumiseen reagoivilla liipaisimilla
 - [ ] Jaettu pelikirja tiimille (vaatii backendin ja kirjautumisen)
 - [ ] Yhteistyötila (usea käyttäjä suunnittelee samanaikaisesti; vaatii
       backendin)

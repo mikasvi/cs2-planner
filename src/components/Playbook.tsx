@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { MAPS } from '../maps';
 import { PlaybookFilter, allTags, filterTactics, tacticStats } from '../playbook';
 import { Project, UtilityType } from '../types';
+import { OddsBar } from './sidebar/RoundOddsSection';
 
 interface Props {
   tactics: Project[];
@@ -120,6 +121,11 @@ export function Playbook(p: Props) {
                     {mapName(t.mapId)} · {st.t} T · {st.ct} CT{util && ` · ${util}`}
                     {t.meta?.updatedAt ? ` · muokattu ${dateFmt.format(t.meta.updatedAt)}` : ''}
                   </div>
+                  {t.meta?.odds && (
+                    <div className="pb-odds" title="Voittotodennäköisyys tallennushetkellä (taistelut, ei pommia)">
+                      <OddsBar pT={t.meta.odds.pT} pCt={t.meta.odds.pCt} />
+                    </div>
+                  )}
                   {t.meta?.notes && <p className="pb-notes">{t.meta.notes}</p>}
                   {!!t.meta?.tags?.length && (
                     <div className="pb-card-tags">

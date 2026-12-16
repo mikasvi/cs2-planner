@@ -110,9 +110,10 @@ export function buildBvh(tris: Float32Array): TriangleBvh {
 function segmentHitsBox(
   bounds: Float32Array, b: number,
   ox: number, oy: number, oz: number, ix: number, iy: number, iz: number,
+  tMax = 1,
 ): boolean {
   let t0 = 0;
-  let t1 = 1;
+  let t1 = tMax;
   let a = (bounds[b] - ox) * ix, c = (bounds[b + 3] - ox) * ix;
   t0 = Math.max(t0, Math.min(a, c)); t1 = Math.min(t1, Math.max(a, c));
   a = (bounds[b + 1] - oy) * iy; c = (bounds[b + 4] - oy) * iy;
@@ -153,27 +154,82 @@ export function segmentBlocked(
   return false;
 }
 
+/** Onko kolmio lähes vaakasuora (lattia, katto, loiva ramppi)? */
+function isFlat(t: Float32Array, o: number): boolean {
+  const e1x = t[o + 3] - t[o], e1y = t[o + 4] - t[o + 1], e1z = t[o + 5] - t[o + 2];
+  const e2x = t[o + 6] - t[o], e2y = t[o + 7] - t[o + 1], e2z = t[o + 8] - t[o + 2];
+  const nx = e1y * e2z - e1z * e2y;
+  const ny = e1z * e2x - e1x * e2z;
+  const nz = e1x * e2y - e1y * e2x;
+  return nz * nz > FLAT_NZ2 * (nx * nx + ny * ny + nz * nz);
+}
+/** Normaalin z-komponentin neliöosuus, josta pinta on "vaakasuora" (n. 45°). */
+const FLAT_NZ2 = 0.5;
+
+/**
+ * Ensimmäinen osuma janalla A→B: osuman kohta välillä (0, 1) janan
+ * pituudesta, tai 1, jos jana on esteetön. `wallsOnly` ohittaa vaakasuorat
+ * pinnat (lattiat, katot, rampit), jolloin vain seinät ja laatikoiden
+ * kyljet pysäyttävät.
+ */
+export function segmentFirstHit(
+  bvh: TriangleBvh,
+  ax: number, ay: number, az: number, bx: number, by: number, bz: number,
+  wallsOnly = false,
+): number {
+  if (bvh.triCount === 0) return 1;
+  const dx = bx - ax, dy = by - ay, dz = bz - az;
+  const inv = (d: number) => 1 / (Math.abs(d) < 1e-12 ? (d < 0 ? -1e-12 : 1e-12) : d);
+  const ix = inv(dx), iy = inv(dy), iz = inv(dz);
+  const { tris, bounds, left, right, start, count, order } = bvh;
+  let best = 1;
+  const stack: number[] = [0];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (!segmentHitsBox(bounds, node * 6, ax, ay, az, ix, iy, iz, best)) continue;
+    if (left[node] < 0) {
+      const s = start[node];
+      const e = s + count[node];
+      for (let k = s; k < e; k++) {
+        const t = segmentTriangleT(tris, order[k] * 9, ax, ay, az, dx, dy, dz);
+        if (t > 0 && t < best && !(wallsOnly && isFlat(tris, order[k] * 9))) best = t;
+      }
+    } else {
+      stack.push(left[node], right[node]);
+    }
+  }
+  return best;
+}
+
 /** Möller–Trumbore: osuuko jana (o + t·d, 0 < t < 1) kolmioon? Molemmat puolet lasketaan. */
 function segmentHitsTriangle(
   t: Float32Array, o: number,
   ox: number, oy: number, oz: number, dx: number, dy: number, dz: number,
 ): boolean {
+  return segmentTriangleT(t, o, ox, oy, oz, dx, dy, dz) > 0;
+}
+
+/** Janan ja kolmion leikkauskohta t ∈ (0, 1), tai -1, jos ei osu. */
+function segmentTriangleT(
+  t: Float32Array, o: number,
+  ox: number, oy: number, oz: number, dx: number, dy: number, dz: number,
+): number {
   const e1x = t[o + 3] - t[o], e1y = t[o + 4] - t[o + 1], e1z = t[o + 5] - t[o + 2];
   const e2x = t[o + 6] - t[o], e2y = t[o + 7] - t[o + 1], e2z = t[o + 8] - t[o + 2];
   const px = dy * e2z - dz * e2y;
   const py = dz * e2x - dx * e2z;
   const pz = dx * e2y - dy * e2x;
   const det = e1x * px + e1y * py + e1z * pz;
-  if (Math.abs(det) < EPS) return false;
+  if (Math.abs(det) < EPS) return -1;
   const inv = 1 / det;
   const sx = ox - t[o], sy = oy - t[o + 1], sz = oz - t[o + 2];
   const u = (sx * px + sy * py + sz * pz) * inv;
-  if (u < 0 || u > 1) return false;
+  if (u < 0 || u > 1) return -1;
   const qx = sy * e1z - sz * e1y;
   const qy = sz * e1x - sx * e1z;
   const qz = sx * e1y - sy * e1x;
   const v = (dx * qx + dy * qy + dz * qz) * inv;
-  if (v < 0 || u + v > 1) return false;
+  if (v < 0 || u + v > 1) return -1;
   const tt = (e2x * qx + e2y * qy + e2z * qz) * inv;
-  return tt > 1e-4 && tt < 1 - 1e-4;
+  return tt > 1e-4 && tt < 1 - 1e-4 ? tt : -1;
 }

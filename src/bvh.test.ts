@@ -55,3 +55,15 @@ describe('BVH-säteenseuranta', () => {
     expect(hits).toBeLessThan(400);
   });
 });
+
+describe('ensimmäinen osuma', () => {
+  const bvh = buildBvh(new Float32Array([...wall(100, 0, 200, 128), ...wall(200, 0, 200, 128), ...floor(0, 400)]));
+
+  it('palauttaa lähimmän esteen kohdan', async () => {
+    const { segmentFirstHit } = await import('./bvh');
+    expect(segmentFirstHit(bvh, 0, 100, 64, 400, 100, 64)).toBeCloseTo(0.25, 5);
+    expect(segmentFirstHit(bvh, 400, 100, 64, 0, 100, 64)).toBeCloseTo(0.5, 5);
+    expect(segmentFirstHit(bvh, 0, 300, 64, 400, 300, 64)).toBe(1);
+    expect(segmentFirstHit(bvh, 0, 100, 200, 400, 100, 200)).toBe(1);
+  });
+});

@@ -914,3 +914,68 @@ select {
   z-index: 60;
   max-width: 90vw;
 }
+
+/* v0.32: kierroksen ennuste */
+.odds {
+  margin: 4px 0 6px;
+}
+
+.odds-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #2a3140;
+}
+
+.odds-t {
+  background: #e8b34b;
+}
+
+.odds-open {
+  background: #4a5266;
+}
+
+.odds-ct {
+  background: #5aa2e8;
+}
+
+.odds-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  margin-top: 3px;
+}
+
+.t-text {
+  color: #e8b34b;
+}
+
+.ct-text {
+  color: #5aa2e8;
+}
+
+.odds-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.odds-table th {
+  text-align: left;
+  font-weight: 500;
+  color: #8b93a7;
+  padding: 2px 4px;
+}
+
+.odds-table td {
+  padding: 2px 4px;
+  border-top: 1px solid #262c3a;
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-odds {
+  max-width: 280px;
+  margin-top: 4px;
+}

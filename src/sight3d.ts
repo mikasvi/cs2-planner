@@ -1,4 +1,4 @@
-import { TriangleBvh, segmentBlocked } from './bvh';
+import { TriangleBvh, segmentBlocked, segmentFirstHit } from './bvh';
 import { NavHeightIndex, navHeightAt, playerHeightAt, routeHeights } from './navHeight';
 import { EYE_HEIGHT_UNITS } from './scene3d';
 import { MapDef, Player } from './types';
@@ -15,6 +15,11 @@ import { MapDef, Player } from './types';
 export interface Sight3D {
   /** Onko jana (x0,y0,z0) → (x1,y1,z1) esteetön? (px, px, u) */
   clear(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean;
+  /**
+   * Ensimmäisen esteen kohta janalla (0–1 janan pituudesta; 1 = esteetön).
+   * `wallsOnly`: vain pystypinnat (ks. segmentFirstHit).
+   */
+  firstHit(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, wallsOnly?: boolean): number;
   /** Pelaajan silmien korkeus hetkellä `t` (u). */
   eyeZ(p: Player, t: number): number;
   /** Lattian korkeus pisteessä; `nearZ` valitsee päällekkäisistä kerroksista lähimmän. */
@@ -39,6 +44,8 @@ export function createSight3D(bvh: TriangleBvh, hIdx: NavHeightIndex, map: MapDe
   };
   return {
     clear: (x0, y0, z0, x1, y1, z1) => !segmentBlocked(bvh, wx(x0), wy(y0), z0, wx(x1), wy(y1), z1),
+    firstHit: (x0, y0, z0, x1, y1, z1, wallsOnly) =>
+      segmentFirstHit(bvh, wx(x0), wy(y0), z0, wx(x1), wy(y1), z1, wallsOnly),
     eyeZ: (p, t) => playerHeightAt(hIdx, p, t, upp, heights(p)) + EYE_HEIGHT_UNITS,
     floorZ: (x, y, nearZ) => navHeightAt(hIdx, x, y, nearZ, 40) ?? nearZ ?? hIdx.minZ,
     waypointZ: (p, i) => heights(p)[i] ?? hIdx.minZ,

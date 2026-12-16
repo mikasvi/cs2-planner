@@ -2,19 +2,13 @@ import { useMemo } from 'react';
 import { MAX_HP, damageSummary, describeBlow, environmentDamage, hpAt } from '../damage';
 import { DuelResult, duelKey, shotLinesAt } from '../duel';
 import { resolveRound } from '../round';
+import { roundOdds } from '../roundOdds';
 import { routeEndTime, utilityEvents } from '../sim';
 import { Sight3D } from '../sight3d';
 import { resolveTriggers } from '../sync';
 import { MapDef, Player } from '../types';
 import { fireExposures, resolveUtilityEvents } from '../utility';
-import {
-  FlashBlind,
-  blindRemaining,
-  contactIntervals,
-  contactsAt,
-  flashBlinds,
-  fovConesAt,
-} from '../vision';
+import { FlashBlind, blindRemaining, contactIntervals, contactsAt, flashBlinds, fovConesAt } from '../vision';
 import { MapVision } from './useMapData';
 
 /** CS2-kierroksen pituus sekunteina; aikajanan vähimmäiskesto. */
@@ -33,6 +27,8 @@ export interface RoundSimulationInput {
   map: MapDef;
   mapVision: MapVision | null;
   sight: Sight3D | undefined;
+  /** Geometria on nav-verkosta päätelty arvio (vaikuttaa näkökartioihin, ks. fovConesAt). */
+  navApprox: boolean;
   showVision: boolean;
   showFov: boolean;
   time: number;
@@ -49,7 +45,7 @@ export interface RoundSimulationInput {
  * lasketaan erikseen, joten toisto ei laske kierrosta uudelleen.
  */
 export function useRoundSimulation(input: RoundSimulationInput) {
-  const { players, map, mapVision, sight, showVision, showFov, time, aimPreview, demoDuration } = input;
+  const { players, map, mapVision, sight, navApprox, showVision, showFov, time, aimPreview, demoDuration } = input;
   const upp = map.unitsPerPixel;
 
   const basePlan = useMemo(() => resolveTriggers(players, upp), [players, upp]);
@@ -142,8 +138,8 @@ export function useRoundSimulation(input: RoundSimulationInput) {
         )
       : simPlayers;
     // sokaistu pelaaja ei näe mitään: kartiota ei piirretä
-    return fovConesAt(ps, time, map, mapVision.mask).filter(c => !blinded[c.playerId]);
-  }, [simPlayers, time, map, mapVision, showFov, aimPreview, blinded]);
+    return fovConesAt(ps, time, map, mapVision.mask, sight, navApprox).filter(c => !blinded[c.playerId]);
+  }, [simPlayers, time, map, mapVision, showFov, aimPreview, blinded, sight, navApprox]);
 
   /** Kaksintaistelut kohtaamisen avaimella (ks. duelKey). */
   const duelByContact = useMemo(() => {
@@ -198,9 +194,19 @@ export function useRoundSimulation(input: RoundSimulationInput) {
     return out;
   }, [simPlayers, round.damage]);
 
+  /** Kierroksen voittotodennäköisyys (Monte Carlo, ks. roundOdds.ts); vaatii kohtaamiset. */
+  const odds = useMemo(() => {
+    const b = round.base;
+    if (b.intervals.length === 0 || !b.players.some(p => p.team === 'CT') || !b.players.some(p => p.team === 'T')) {
+      return null;
+    }
+    return roundOdds(b.players, b.intervals, b.environment, upp);
+  }, [round.base, upp]);
+
   return {
     duration,
     plan,
+    odds,
     simPlayers,
     deaths: round.deaths,
     deathInfo: round.deathInfo,
