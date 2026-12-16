@@ -138,5 +138,9 @@ Kun tämä toimii luotettavasti, uudet ominaisuudet on helpompi lisätä.
 - [x] **v0.30:** HP kulkee kierroksen läpi: HE:n vahinko (etäisyys, panssari,
       seinät), molotovin tuli ja kaksintaistelujen osumat; kaatuminen mistä
       tahansa syystä; HP näkyviin 2D/3D-näkymään ja listoihin
+- [x] **v0.31:** pelikirja: puoli, tagit ja muistiinpanot; suodatus ja haku;
+      monistus; koko pelikirjan vienti ja tuonti ilman ylikirjoitusta;
+      jakolinkki (pakattu taktiikka osoitteen #-osassa, ei palvelinta)
+- [ ] Jaettu pelikirja tiimille (vaatii backendin ja kirjautumisen)
 - [ ] Yhteistyötila (usea käyttäjä suunnittelee samanaikaisesti; vaatii
       backendin)

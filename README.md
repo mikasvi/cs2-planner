@@ -37,7 +37,11 @@ round. The user interface and the rest of this document are in Finnish.
   smokes, fire, flashes and shot tracers; orbit, follow and first-person
   cameras. Loaded lazily as a separate bundle
 - **Editing:** undo/redo, zoom and pan, map annotations with optional
-  visibility time windows, projects in localStorage and as JSON files
+  visibility time windows
+- **Playbook:** saved tactics with side, tags and notes; filtering and
+  search; whole-playbook export and import that never overwrites; share
+  links that carry the compressed tactic in the URL fragment, so nothing is
+  sent to a server
 - **How it was made:** a personal project, developed with Claude Code as an
   AI coding assistant. I chose the features and directed the work
   iteratively.
@@ -56,7 +60,7 @@ toistetaan aikajanalla ylhäältä 2D-kartalla tai 3D-näkymässä. Sovellus
 arvioi, kuka näkee kenet ensin, kuka voittaa kunkin kaksintaistelun ja miten
 kaatumiset muuttavat loppukierrosta.
 
-Versio 0.30. Kehityksen vaiheet ja jatkoideat ovat tiedostossa
+Versio 0.31. Kehityksen vaiheet ja jatkoideat ovat tiedostossa
 [SUUNNITELMA.md](SUUNNITELMA.md).
 
 ## Ominaisuudet
@@ -145,13 +149,30 @@ Versio 0.30. Kehityksen vaiheet ja jatkoideat ovat tiedostossa
 - Kamerana vapaa kierto, valitun pelaajan seuraaminen tai pelaajan silmin
 - Ylhäältä katsottaessa katot leikataan pois. Muokkaus tehdään 2D-näkymässä
 
+### Pelikirja ja jakaminen
+
+- Taktiikat tallentuvat selaimen pelikirjaan. Jokaiselle voi antaa puolen
+  (T/CT), tageja (esim. `a-execute`, `eco`) ja muistiinpanoja
+  **Taktiikka**-osiossa. Tallentamattomista muutoksista näkyy merkki
+- **Pelikirja**-näkymässä taktiikoita voi suodattaa kartan, puolen ja tagin
+  mukaan sekä hakea nimestä, muistiinpanoista, tageista ja pelaajista.
+  Kortti näyttää pelaajamäärät, heitot ja muokkauspäivän. Taktiikan voi
+  avata, monistaa, poistaa tai jakaa
+- **Jaa linkki** kopioi leikepöydälle linkin, jossa taktiikka kulkee
+  pakattuna osoitteen #-osassa. Linkin avaaja näkee saman suunnitelman ja
+  voi tallentaa sen omaan pelikirjaansa. #-osaa ei lähetetä palvelimelle,
+  joten taktiikka ei kulje minkään palvelun kautta
+- Koko pelikirjan voi viedä yhdeksi tiedostoksi ja tuoda toiselle koneelle.
+  Tuonti ei kirjoita mitään yli: sama taktiikka ohitetaan, ja samanniminen
+  mutta erilainen tuodaan uudella nimellä
+
 ### Muokkaus ja tallennus
 
 - Kumoa ja tee uudelleen (Ctrl+Z / Ctrl+Y), 200 askelta
 - Zoom (100–800 %) ja panorointi
 - Kartta-annotaatiot: teksti, nuoli, alue ja kynä kuudella värillä,
   valinnaisesti näkyvissä vain tiettynä aikavälinä
-- Projektit selaimen localStorageen sekä vienti ja tuonti JSON-tiedostoina
+- Yksittäisen taktiikan vienti ja tuonti JSON-tiedostona
 - Oikean ottelun demon tuonti vertailuksi (ks. alla)
 
 ## Käynnistys
@@ -197,6 +218,8 @@ komennolla `npm run build`.
    aikajanan merkit näyttävät kohtaamiset ja tapot.
 8. **3D**-nappi avaa 3D-näkymän. Kameratila valitaan vierestä.
 9. **Merkinnät**-osiosta valitaan piirtotyökalu ja väri.
+10. Anna taktiikalle nimi, puoli ja tagit ja paina **Tallenna**.
+    **Pelikirja** listaa tallennetut, ja **Jaa linkki** kopioi jakolinkin.
 
 ## Testit
 
@@ -204,7 +227,7 @@ komennolla `npm run build`.
 npm test
 ```
 
-106 Vitest-testiä kattavat muun muassa:
+111 Vitest-testiä kattavat muun muassa:
 
 - aikataulutuksen, katsomissuunnan ja liipaisimet (`sim`, `sync`)
 - reitinhaun, näkölinjat, näkökartiot ja kohtaamiset (`pathfind`)
@@ -216,6 +239,7 @@ npm test
 - kaksintaistelut, HE:n ja tulen vahingon sekä kierroksen ratkaisun
   kaatumisineen (`duel`, `damage`, `round`)
 - kumoamishistorian ja annotaatiot (`history`, `annotations`)
+- pelikirjan suodatuksen, tuonnin ja jakolinkin (`playbook`)
 
 ## Rakenne
 
@@ -224,8 +248,8 @@ npm test
 | `src/App.tsx` | Sovelluksen tila, muokkaustoiminnot ja näkymien kokoaminen |
 | `src/hooks/useMapData.ts` | Kartan aineistot: tutkakuva, nav-verkko, geometria ja hakurakenteet |
 | `src/hooks/useRoundSimulation.ts` | Kierroksen simulaatio ja siitä johdetut näkymät nykyhetkellä |
-| `src/components/` | 2D-kartta (`MapCanvas`), 3D-näkymä (`Map3D`), aikajana, yläpalkki ja liipaisineditori |
-| `src/components/sidebar/` | Sivupalkin osiot: kartta, pelaajat, merkinnät, reitti, flashit ja kohtaamiset |
+| `src/components/` | 2D-kartta (`MapCanvas`), 3D-näkymä (`Map3D`), pelikirja, aikajana, yläpalkki ja liipaisineditori |
+| `src/components/sidebar/` | Sivupalkin osiot: kartta, taktiikan tiedot, pelaajat, merkinnät, reitti, flashit ja kohtaamiset |
 | `src/playerEdits.ts` | Suunnitelman muokkaukset puhtaina funktioina |
 | `src/autoPlan.ts` | Automaattinen reitti ja "nopein reitti + heitto" |
 | `src/sim.ts`, `src/sync.ts` | Liike, aikataulu, heittojen ajoitus ja liipaisimet |
@@ -235,6 +259,7 @@ npm test
 | `src/navHeight.ts`, `src/navGeometry.ts` | Korkeudet ja esteet nav-verkosta |
 | `src/bvh.ts`, `src/sight3d.ts` | Säteenseuranta ja 3D-näkölinjat |
 | `src/duel.ts`, `src/damage.ts`, `src/round.ts` | Kaksintaistelut, vahinko ja HP sekä kierroksen ratkaisu |
+| `src/playbook.ts`, `src/storage.ts` | Pelikirja, tallennus, vienti ja tuonti sekä jakolinkki |
 | `tools/` | Tutkakuvien haku sekä nav-verkon, geometrian ja demojen muunnos (Python) |
 
 ## Lisätiedot

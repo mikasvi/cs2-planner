@@ -108,6 +108,20 @@ export interface Project {
   players: Player[];
   /** Puuttuu ennen v0.23:a tallennetuista projekteista. */
   annotations?: Annotation[];
+  /** Pelikirjan tiedot; puuttuu ennen v0.31:tä tallennetuista. */
+  meta?: TacticMeta;
+}
+
+/** Taktiikan kuvailutiedot pelikirjaa varten. */
+export interface TacticMeta {
+  /** Kumman puolen taktiikka; puuttuu = molemmat tai ei määritelty. */
+  side?: Team;
+  /** Pienillä kirjaimilla, esim. "a-execute", "eco". */
+  tags?: string[];
+  notes?: string;
+  /** Millisekunteina (Date.now()). */
+  createdAt?: number;
+  updatedAt?: number;
 }
 
 /** Kartta on pelistä purettu tutkakuva; koordinaatisto = kuvan pikselit. */

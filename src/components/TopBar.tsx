@@ -16,6 +16,9 @@ interface Props {
   onExport: () => void;
   onImport: (file: File) => void;
   onImportDemo: (file: File) => void;
+  onShare: () => void;
+  onOpenPlaybook: () => void;
+  tacticCount: number;
 }
 
 /** Yläpalkki: kumoa/tee uudelleen, projektin tallennus, avaus, vienti ja tuonti. */
@@ -61,7 +64,13 @@ export function TopBar(props: Props) {
           onChange={e => props.onProjectNameChange(e.target.value)}
           placeholder="Projektin nimi"
         />
-        <button className="btn" onClick={props.onSave}>Tallenna</button>
+        <button className="btn" onClick={props.onSave} title="Tallenna pelikirjaan">Tallenna</button>
+        <button className="btn btn-primary" onClick={props.onOpenPlaybook} title="Selaa, suodata, jaa ja hallitse taktiikoita">
+          Pelikirja ({props.tacticCount})
+        </button>
+        <button className="btn" onClick={props.onShare} title="Kopioi tämän taktiikan jakolinkki leikepöydälle">
+          Jaa linkki
+        </button>
         <select className="saved-select" value={loadName} onChange={e => props.onLoadNameChange(e.target.value)}>
           <option value="">– tallennetut –</option>
           {props.savedNames.map(n => (

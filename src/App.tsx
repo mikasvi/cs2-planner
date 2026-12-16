@@ -4,6 +4,7 @@ import { makeUtility, planRunAndThrow, routeTo } from './autoPlan';
 import { ThrowPower } from './bounce';
 import type { CameraMode } from './components/Map3D';
 import { MapCanvas } from './components/MapCanvas';
+import { Playbook } from './components/Playbook';
 import { Timeline } from './components/Timeline';
 import { TopBar } from './components/TopBar';
 import { AnnotationsSection } from './components/sidebar/AnnotationsSection';
@@ -13,6 +14,7 @@ import { FlashList } from './components/sidebar/FlashList';
 import { MapSection } from './components/sidebar/MapSection';
 import { PlayersSection } from './components/sidebar/PlayersSection';
 import { RouteEdits, RoutePanel, ThrowMethod } from './components/sidebar/RoutePanel';
+import { TacticSection } from './components/sidebar/TacticSection';
 import { describeBlow } from './damage';
 import { DemoRound, demoStateAt, demoTrailAt, parseDemoFile } from './demo';
 import { CommitOptions, Updater, useHistory } from './history';
@@ -20,10 +22,15 @@ import { useMapData } from './hooks/useMapData';
 import { AimPreview, useRoundSimulation } from './hooks/useRoundSimulation';
 import { MAPS } from './maps';
 import * as edit from './playerEdits';
+import { decodeShare, encodeShare, shareCodeFromHash, shareUrl, uniqueName } from './playbook';
 import { routeEndTime } from './sim';
 import {
+  allProjects,
   deleteProject,
+  duplicateProject,
+  exportPlaybook,
   exportProject,
+  importPlaybookFile,
   importProjectFile,
   listProjects,
   loadProject,
@@ -31,7 +38,7 @@ import {
   saveProject,
 } from './storage';
 import { triggerKey } from './sync';
-import { Annotation, Mode, Player, Team } from './types';
+import { Annotation, Mode, Player, Project, TacticMeta, Team } from './types';
 
 // 3D-näkymä (Three.js) ladataan vasta tarvittaessa, ettei se kasvata pääpakettia
 const Map3D = lazy(() => import('./components/Map3D'));
@@ -92,6 +99,13 @@ export default function App() {
   const [projectName, setProjectName] = useState('uusi-taktiikka');
   const [savedNames, setSavedNames] = useState<string[]>(() => listProjects());
   const [loadName, setLoadName] = useState('');
+  const [meta, setMeta] = useState<TacticMeta>({});
+  /** Viimeksi tallennettu tai avattu sisältö: tästä nähdään tallentamattomat muutokset. */
+  const [savedKey, setSavedKey] = useState(() => JSON.stringify({ mapId: MAPS[0].id, ...EMPTY_DOC, meta: {} }));
+  /** Kasvaa, kun tallennettujen joukko muuttuu (pelikirja lukee sen uudelleen). */
+  const [storeRev, setStoreRev] = useState(0);
+  const [playbookOpen, setPlaybookOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
   const [demo, setDemo] = useState<DemoRound | null>(null);
   const [showDemo, setShowDemo] = useState(true);
 
@@ -329,41 +343,133 @@ export default function App() {
     resetView();
   }
 
+  const contentKey = (m: string, doc: PlanDoc, mt: TacticMeta) =>
+    JSON.stringify({ mapId: m, players: doc.players, annotations: doc.annotations, meta: mt });
+  const dirty = useMemo(
+    () => contentKey(mapId, { players, annotations }, meta) !== savedKey,
+    [mapId, players, annotations, meta, savedKey],
+  );
+
+  const tactics = useMemo(() => allProjects(), [storeRev]);
+
+  function refreshStore() {
+    setSavedNames(listProjects());
+    setStoreRev(r => r + 1);
+  }
+
+  function showToast(text: string) {
+    setToast(text);
+    window.setTimeout(() => setToast(t => (t === text ? null : t)), 3500);
+  }
+
+  /** Kysyy ennen kuin tallentamattomat muutokset korvataan toisella taktiikalla. */
+  function confirmDiscard(): boolean {
+    return !dirty || players.length + annotations.length === 0 ||
+      window.confirm('Nykyisessä taktiikassa on tallentamattomia muutoksia. Korvataanko ne?');
+  }
+
   function handleSave() {
     const name = projectName.trim();
     if (!name) return;
-    saveProject({ name, mapId, players, annotations });
-    setSavedNames(listProjects());
+    if (savedNames.includes(name) && name !== loadName &&
+      !window.confirm(`Pelikirjassa on jo taktiikka "${name}". Korvataanko se?`)) return;
+    saveProject({ name, mapId, players, annotations, meta });
+    setSavedKey(contentKey(mapId, { players, annotations }, meta));
+    refreshStore();
     setLoadName(name);
+    showToast(`Tallennettu pelikirjaan: ${name}`);
   }
 
-  function applyProject(p: { name: string; mapId: string; players: Player[]; annotations?: Annotation[] }) {
-    setMapId(MAPS.some(m => m.id === p.mapId) ? p.mapId : MAPS[0].id);
-    history.reset({ players: p.players, annotations: p.annotations ?? [] });
+  /** Avaa taktiikan. `fromStore` = pelikirjasta (ei tallentamattomia muutoksia). */
+  function applyProject(p: Project, fromStore: boolean) {
+    const m = MAPS.some(x => x.id === p.mapId) ? p.mapId : MAPS[0].id;
+    const doc = { players: p.players, annotations: p.annotations ?? [] };
+    const mt = p.meta ?? {};
+    setMapId(m);
+    history.reset(doc);
+    setMeta(mt);
     setProjectName(p.name);
+    setLoadName(fromStore ? p.name : '');
+    setSavedKey(fromStore ? contentKey(m, doc, mt) : '');
     resetView();
+    jumpTo(0);
+  }
+
+  function openStored(name: string): boolean {
+    const p = loadProject(name);
+    if (!p || !confirmDiscard()) return false;
+    applyProject(normalizeProject(p), true);
+    return true;
   }
 
   function handleLoad() {
-    const p = loadProject(loadName);
-    if (p) applyProject(normalizeProject(p));
+    openStored(loadName);
   }
 
   function handleDelete() {
-    if (!loadName) return;
+    if (!loadName || !window.confirm(`Poistetaanko taktiikka "${loadName}" pelikirjasta? Poistoa ei voi perua.`)) return;
     deleteProject(loadName);
-    setSavedNames(listProjects());
+    refreshStore();
     setLoadName('');
   }
 
   async function handleImport(file: File) {
     try {
-      applyProject(normalizeProject(await importProjectFile(file)));
-      setSavedNames(listProjects());
+      const p = normalizeProject(await importProjectFile(file));
+      if (!confirmDiscard()) return;
+      applyProject(p, false);
     } catch {
       window.alert('Tiedoston lukeminen epäonnistui – tarkista, että se on tästä sovelluksesta viety JSON.');
     }
   }
+
+  async function handleShare(p: Project) {
+    try {
+      const url = shareUrl(await encodeShare(p), window.location.href);
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast(`Jakolinkki kopioitu leikepöydälle (${url.length} merkkiä).`);
+      } catch {
+        window.prompt('Kopioi jakolinkki:', url);
+      }
+    } catch {
+      window.alert('Jakolinkin luonti epäonnistui: selain ei tue pakkausta.');
+    }
+  }
+
+  async function handleImportPlaybook(file: File) {
+    try {
+      const r = await importPlaybookFile(file);
+      refreshStore();
+      const parts = [`${r.added.length} uutta taktiikkaa`];
+      if (r.renamed.length) parts.push(`${r.renamed.length} nimettiin uudelleen (nimi oli jo käytössä)`);
+      if (r.skipped.length) parts.push(`${r.skipped.length} oli jo pelikirjassa`);
+      showToast(`Pelikirja tuotu: ${parts.join(', ')}.`);
+    } catch (e) {
+      window.alert(`Pelikirjan tuonti epäonnistui: ${e instanceof Error ? e.message : 'tuntematon virhe'}.`);
+    }
+  }
+
+  // jakolinkki: #t=… avaa jaetun taktiikan (ei tallenneta ennen kuin käyttäjä tallentaa)
+  useEffect(() => {
+    const openFromHash = async () => {
+      const code = shareCodeFromHash(window.location.hash);
+      if (!code) return;
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      try {
+        const p = normalizeProject(await decodeShare(code));
+        if (!confirmDiscard()) return;
+        applyProject({ ...p, name: uniqueName(p.name, n => listProjects().includes(n)) }, false);
+        showToast('Jaettu taktiikka avattu. Tallenna se, niin se tulee pelikirjaasi.');
+      } catch {
+        window.alert('Jakolinkki on rikki tai vanhentunut, eikä taktiikkaa voitu avata.');
+      }
+    };
+    void openFromHash();
+    window.addEventListener('hashchange', openFromHash);
+    return () => window.removeEventListener('hashchange', openFromHash);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dirty, players.length, annotations.length]);
 
   async function handleImportDemo(file: File) {
     try {
@@ -395,7 +501,10 @@ export default function App() {
         onSave={handleSave}
         onLoad={handleLoad}
         onDelete={handleDelete}
-        onExport={() => exportProject({ name: projectName, mapId, players, annotations })}
+        onExport={() => exportProject({ name: projectName, mapId, players, annotations, meta })}
+        onShare={() => void handleShare({ name: projectName.trim() || 'taktiikka', mapId, players, annotations, meta })}
+        onOpenPlaybook={() => setPlaybookOpen(true)}
+        tacticCount={savedNames.length}
         onImport={f => void handleImport(f)}
         onImportDemo={f => void handleImportDemo(f)}
       />
@@ -432,6 +541,8 @@ export default function App() {
               onRemove={() => setDemo(null)}
             />
           )}
+
+          <TacticSection name={projectName} meta={meta} onChange={setMeta} dirty={dirty} />
 
           <PlayersSection
             players={players}
@@ -569,6 +680,36 @@ export default function App() {
         onReset={() => jumpTo(0)}
         onRateChange={setRate}
       />
+
+      {playbookOpen && (
+        <Playbook
+          tactics={tactics}
+          currentName={loadName}
+          currentMapId={mapId}
+          onOpen={name => {
+            if (openStored(name)) setPlaybookOpen(false);
+          }}
+          onShare={t => void handleShare(t)}
+          onDuplicate={name => {
+            const copy = duplicateProject(name);
+            refreshStore();
+            if (copy) showToast(`Monistettu: ${copy}`);
+          }}
+          onDelete={name => {
+            deleteProject(name);
+            refreshStore();
+            if (name === loadName) setLoadName('');
+          }}
+          onExport={() => showToast(`Pelikirja viety (${exportPlaybook()} taktiikkaa).`)}
+          onImport={f => void handleImportPlaybook(f)}
+          onClose={() => setPlaybookOpen(false)}
+        />
+      )}
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }
