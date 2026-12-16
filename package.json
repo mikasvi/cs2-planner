@@ -1,13 +1,14 @@
 {
   "name": "cs2-tactical-planner",
   "private": true,
-  "version": "0.26.0",
+  "version": "0.27.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "maps": "node tools/fetch-maps.mjs",
+    "tris": "python tools/tri2bin.py --all",
     "test": "vitest run"
   },
   "dependencies": {

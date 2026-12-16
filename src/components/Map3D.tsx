@@ -34,6 +34,8 @@ interface Props {
   cameraMode: CameraMode;
   /** Nav-verkko korkeuksia varten; ilman sitä kartta on tasainen. */
   navGraph: NavGraph | null;
+  /** Kartan törmäysgeometria (float32, 9 lukua/kolmio, maailmayksiköt); null = ei haettu. */
+  triangles: Float32Array | null;
 }
 
 const TEAM_COLOR: Record<Team, string> = { CT: '#5aa2e8', T: '#e8b34b' };
@@ -42,6 +44,8 @@ const WALL_CELL_PX = 4;
 /** Seinäpalan enimmäispituus korkeuksia mitoitettaessa (px). */
 const WALL_SEGMENT_PX = 12;
 const ORBIT_FOV = 50;
+/** Geometria leikataan näin korkealta lattian yläpuolelta (katot piiloon). */
+const CUT_ABOVE_UNITS = 150;
 /** Ilmassa räjähtävän kranaatin korkeus (likiarvo). */
 const AIRBURST_HEIGHT_UNITS = 110;
 
@@ -105,7 +109,7 @@ function disposeObject(obj: THREE.Object3D) {
  * simulaation kuin 2D-kartta; muokkaus tehdään 2D-näkymässä.
  */
 export default function Map3D(props: Props) {
-  const { map, mapImage, mask, navGraph } = props;
+  const { map, mapImage, mask, navGraph, triangles } = props;
   const wrapRef = useRef<HTMLDivElement>(null);
   const propsRef = useRef(props);
   propsRef.current = props;
@@ -118,6 +122,9 @@ export default function Map3D(props: Props) {
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.localClippingEnabled = true;
+    /** Leikkaustaso: katot ja ylemmät kerrokset piiloon ylhäältä katsottaessa. */
+    const cutPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e9);
     el.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -172,7 +179,52 @@ export default function Map3D(props: Props) {
     ground.position.copy(center);
     ground.position.y = -0.6;
     scene.add(ground);
-    if (navGraph && hIdx) {
+    if (triangles) {
+      // oikea karttageometria: ylöspäin osoittavat pinnat tutkakuvalla, muut harmaina
+      groundMat.opacity = 0.25;
+      groundMat.alphaTest = 0;
+      groundMat.depthWrite = false;
+      const floorPos: number[] = [];
+      const floorUv: number[] = [];
+      const wallPos: number[] = [];
+      const toX = (wx: number) => (wx - map.posX) / upp;
+      const toZ = (wy: number) => (map.posY - wy) / upp;
+      const t = triangles;
+      for (let o = 0; o + 9 <= t.length; o += 9) {
+        const ux = t[o + 3] - t[o], uy = t[o + 4] - t[o + 1], uz = t[o + 5] - t[o + 2];
+        const vx = t[o + 6] - t[o], vy = t[o + 7] - t[o + 1], vz = t[o + 8] - t[o + 2];
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const up = Math.abs(nz) / (Math.hypot(nx, ny, nz) || 1) > 0.7;
+        for (let v = 0; v < 9; v += 3) {
+          const x = toX(t[o + v]);
+          const z = toZ(t[o + v + 1]);
+          const y = zToY(t[o + v + 2]);
+          if (up) {
+            floorPos.push(x, y, z);
+            floorUv.push(x / map.width, 1 - z / map.height);
+          } else wallPos.push(x, y, z);
+        }
+      }
+      const floorGeo = new THREE.BufferGeometry();
+      floorGeo.setAttribute('position', new THREE.Float32BufferAttribute(floorPos, 3));
+      floorGeo.setAttribute('uv', new THREE.Float32BufferAttribute(floorUv, 2));
+      floorGeo.computeVertexNormals();
+      const floorMat = new THREE.MeshLambertMaterial({
+        color: groundMat.map ? '#ffffff' : '#3a4150',
+        map: groundMat.map,
+        side: THREE.DoubleSide,
+        clippingPlanes: [cutPlane],
+      });
+      const wallGeo = new THREE.BufferGeometry();
+      wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
+      wallGeo.computeVertexNormals();
+      const wallMat = new THREE.MeshLambertMaterial({
+        color: '#5a6478',
+        side: THREE.DoubleSide,
+        clippingPlanes: [cutPlane],
+      });
+      scene.add(new THREE.Mesh(floorGeo, floorMat), new THREE.Mesh(wallGeo, wallMat));
+    } else if (navGraph && hIdx) {
       groundMat.opacity = 0.35;
       groundMat.alphaTest = 0;
       groundMat.depthWrite = false;
@@ -202,8 +254,8 @@ export default function Map3D(props: Props) {
       scene.add(new THREE.Mesh(geo, floorMat));
     }
 
-    // seinät seinämaskin reunoista
-    if (mask) {
+    // seinät seinämaskin reunoista (vain ilman oikeaa geometriaa)
+    if (mask && !triangles) {
       let blocks = buildWallBlocks(mask, map.width, map.height, WALL_CELL_PX);
       // korkeuksien kanssa pitkät rivit pätkitään, jotta jokainen pala saa
       // oman ympäristönsä korkeuden (muuten koko rivi nousisi korkeimman mukaan)
@@ -505,6 +557,11 @@ export default function Map3D(props: Props) {
         controls.update();
       }
       camera.updateProjectionMatrix();
+      // katot piiloon: vapaassa kamerassa ylimmän lattian yläpuolelta, seurattaessa
+      // valitun kerroksen yläpuolelta; omin silmin ei leikata
+      const top = hIdx ? zToY(hIdx.maxZ) : 0;
+      cutPlane.constant =
+        mode === 'eyes' ? 1e9 : mode === 'follow' && sel ? (footY.get(sel.id) ?? 0) + u(CUT_ABOVE_UNITS) : top + u(CUT_ABOVE_UNITS);
       lastMode = mode;
     }
 
@@ -537,7 +594,7 @@ export default function Map3D(props: Props) {
       renderer.dispose();
       el.removeChild(renderer.domElement);
     };
-  }, [map, mapImage, mask, navGraph]);
+  }, [map, mapImage, mask, navGraph, triangles]);
 
   return <div ref={wrapRef} className="canvas-wrap map3d" />;
 }

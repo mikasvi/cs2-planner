@@ -22,7 +22,11 @@ Finnish.
 - **3D view (prototype):** Three.js scene with extruded walls, player
   figures, volumetric smokes, fire and flashes; orbit, follow and
   first-person camera. Floor heights, stairs and stacked levels come from
-  the nav mesh (barycentric interpolation, layer-aware lookup). Loaded lazily as a separate bundle
+  the nav mesh (barycentric interpolation, layer-aware lookup).
+- **3D line of sight:** contacts and flashes are ray-traced eye to eye
+  through a custom BVH, against occluders inferred from the nav mesh
+  (floors, walls gated by the radar mask, boxes, ledges) or optional real
+  map collision geometry Loaded lazily as a separate bundle
 - **Editing:** undo/redo, zoom and pan, map annotations (text, arrows,
   areas, freehand) with optional visibility time windows
 - **How it was made:** a personal project, developed with Claude Code as an AI
@@ -141,7 +145,7 @@ Vitest-testit kattavat aikataulutuksen ja katsomissuunnan (`src/sim.test.ts`),
 synkronointiliipaisimet ketjuineen ja kehineen (`src/sync.test.ts`),
 kumoamishistorian (`src/history.test.ts`), kartta-annotaatiot
 (`src/annotations.test.ts`) sekä sytyttimet, sokaisun ja molotovit
-(`src/utility.test.ts`) 3D-näkymän apufunktiot (`src/scene3d.test.ts`) ja nav-verkon korkeudet (`src/navHeight.test.ts`)
+(`src/utility.test.ts`) 3D-näkymän apufunktiot (`src/scene3d.test.ts`) nav-verkon korkeudet (`src/navHeight.test.ts`), säteenseuranta (`src/bvh.test.ts`), 3D-näkölinjat (`src/sight3d.test.ts`) ja nav-verkosta päätelty geometria (`src/navGeometry.test.ts`)
 sekä reitinhaun, näkölinjat, näkökartiot ja epäsymmetriset kohtaamiset
 (`src/pathfind.test.ts`).
 
@@ -218,6 +222,43 @@ Rajoitteet: hyppyjen aikasakko (~0,6 s) vaikuttaa reittivalintaan mutta ei
 vielä näytettyyn ajoitukseen; Nuke odottaa kerrosten z-käsittelyä ja Cachelle
 awpy ei (vielä) tarjoa verkkoa – ne käyttävät pikselimaskia.
 
+### 3D-näkölinjat
+
+Näkölinjat, kohtaamiset ja flashien sokaisut lasketaan 3D:nä silmästä
+silmään. Esteet tulevat jommastakummasta lähteestä:
+
+1. **Arvio nav-verkosta (oletus, toimii heti).** Lattiat ovat nav-alueet
+   korkeuksineen. Seinä syntyy nav-verkon reunalle siihen kohtaan, jossa
+   tutkakuvan seinämaski näyttää seinää. Korkeampi alue reunan takana on
+   koroke tai laatikko (este sen pinnan tasolle), ja matalampi alue on reunus
+   (alas näkee). Ikkunoita ja matalia seiniä nav-verkko ei tunne, joten ne
+   ovat seiniä. Tulos on arvio, jota ei ole verrattu pelin oikeaan
+   geometriaan.
+2. **Oikea karttageometria (valinnainen),** ks. alla.
+
+Kun kartan törmäysgeometria (kolmioverkko) on haettu, näkölinjat,
+kohtaamiset ja flashien sokaisut lasketaan 3D:nä silmästä silmään oikeaa
+geometriaa vasten: korkeuserot, laatikot, ikkunat ja kaiteet vaikuttavat
+siihen, kuka näkee kenet. Pelaajien korkeudet tulevat nav-verkosta.
+3D-näkymä piirtää tällöin kartan oikean geometrian ja leikkaa katot pois
+ylhäältä katsottaessa. Ilman geometriaa käytetään tutkakuvan seinämaskia.
+
+awpy 2.x:n valmiiden kolmioverkkojen latauspalvelin vastaa nykyään 403, joten
+geometria puretaan omasta CS2-asennuksesta. Tarvitaan awpy 2.x (`pip install
+"awpy<3"`) ja Source 2 Viewerin komentorivityökalu (ValveResourceFormat,
+`Source2Viewer-CLI.exe`):
+
+```bash
+python tools/vphys2tri.py --cs2 "<Steam-kirjasto>/steamapps/common/Counter-Strike Global Offensive" --cli "<polku>/Source2Viewer-CLI.exe"
+npm run tris           # rajaa ne public/tris/-kansioon (tools/tri2bin.py)
+```
+
+Jos awpy:n lataus joskus taas toimii, `awpy get tris` korvaa ensimmäisen
+komennon.
+
+Tila näkyy Kartta-osiossa, ja 3D-näkölinjat voi kytkeä pois vertailua
+varten. Säteenseuranta käyttää omaa BVH-puuta (`src/bvh.ts`).
+
 ### Demon tuonti
 
 CS2:n `.dem`-tiedostot ovat Source 2 -protobuf-muotoa, joita ei jäsennetä
@@ -273,7 +314,7 @@ Tutkakuvat on purettu pelin tiedostoista ja ne ovat Valve Corporationin
 omaisuutta, joten ne eivät ole mukana repossa. `npm run maps` hakee ne
 lähteestä [MurkyYT/cs2-map-icons](https://github.com/MurkyYT/cs2-map-icons).
 Myös `public/navs/`-kansion navigointiverkot (muunnettu awpy-kirjaston
-aineistosta) ja karttojen mittakaavatiedot ovat peräisin pelin datasta.
+aineistosta), haettava karttageometria (`public/tris/`, ei repossa) ja karttojen mittakaavatiedot ovat peräisin pelin datasta.
 Projekti ei ole Valven tukema eikä siihen sidoksissa, ja se on tarkoitettu
 henkilökohtaiseen käyttöön. Kuvakaappauksessa näkyvä karttakuva on Valven
 omaisuutta.

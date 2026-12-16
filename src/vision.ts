@@ -1,4 +1,5 @@
 import { FOV_DEGREES, UTILITIES, stateAt, utilityEvents } from './sim';
+import type { Sight3D } from './sight3d';
 import { MapDef, Player, Team } from './types';
 import { ResolvedUtility, resolveUtilityEvents } from './utility';
 
@@ -56,6 +57,16 @@ function segmentClearOfCircle(
   const py = y0 + t * dy - cy;
   return px * px + py * py >= r * r;
 }
+
+/** Jääkö jana kaikkien savujen ulkopuolelle? */
+export function clearOfSmokes(x0: number, y0: number, x1: number, y1: number, smokes: SightBlocker[]): boolean {
+  return smokes.every(s => segmentClearOfCircle(x0, y0, x1, y1, s.x, s.y, s.r));
+}
+
+/** Ilmassa räjähtävän flashin korkeus maasta (u), kuten 3D-näkymässä. */
+export const FLASH_AIRBURST_HEIGHT_UNITS = 110;
+/** Maahan pudonneen flashin räjähdyskorkeus (u). */
+export const FLASH_GROUND_HEIGHT_UNITS = 18;
 
 /** Näkölinja: näyte 2 px välein maskia vasten + savujen leikkaus. */
 export function hasLineOfSight(
@@ -254,6 +265,7 @@ export interface FlashBlind {
 export function flashBlinds(
   players: Player[], map: MapDef, mask: Uint8Array,
   events: ResolvedUtility[] = resolveUtilityEvents(players, map.unitsPerPixel),
+  sight?: Sight3D,
 ): FlashBlind[] {
   const smokeEvents = events.filter(e => e.type === 'smoke');
   const smokeR = UTILITIES.smoke.radiusUnits / map.unitsPerPixel;
@@ -267,10 +279,20 @@ export function flashBlinds(
     for (const p of players) {
       const s = stateAt(p, t, map.unitsPerPixel);
       if (!s) continue;
-      const origin = flashOrigin(
-        mask, map.width, map.height, fl.to.x, fl.to.y, s.x, s.y, FLASH_WALL_SKIP_UNITS / map.unitsPerPixel,
-      );
-      if (!origin || !hasLineOfSight(mask, map.width, map.height, origin.x, origin.y, s.x, s.y, smokes)) continue;
+      if (sight) {
+        // 3D: räjähdyskohta lattian (tai ilmaräjähdyksen) korkeudella, säde silmiin
+        const thrower = players.find(x => x.id === fl.playerId);
+        const throwZ = thrower ? sight.waypointZ(thrower, fl.wpIndex) : undefined;
+        const popZ = sight.floorZ(fl.to.x, fl.to.y, throwZ) +
+          (fl.airburst ? FLASH_AIRBURST_HEIGHT_UNITS : FLASH_GROUND_HEIGHT_UNITS);
+        if (!clearOfSmokes(fl.to.x, fl.to.y, s.x, s.y, smokes)) continue;
+        if (!sight.clear(fl.to.x, fl.to.y, popZ, s.x, s.y, sight.eyeZ(p, t))) continue;
+      } else {
+        const origin = flashOrigin(
+          mask, map.width, map.height, fl.to.x, fl.to.y, s.x, s.y, FLASH_WALL_SKIP_UNITS / map.unitsPerPixel,
+        );
+        if (!origin || !hasLineOfSight(mask, map.width, map.height, origin.x, origin.y, s.x, s.y, smokes)) continue;
+      }
       const dx = fl.to.x - s.x;
       const dy = fl.to.y - s.y;
       const dist = Math.hypot(dx, dy);
@@ -300,18 +322,31 @@ export function blindRemaining(blinds: FlashBlind[], playerId: string, t: number
   return rem;
 }
 
+/** Pelaajien välinen näkölinja: 3D-geometria silmästä silmään, muuten seinämaski. */
+function playersSeeEachOther(
+  map: MapDef, mask: Uint8Array, sight: Sight3D | undefined,
+  a: Player, sa: { x: number; y: number }, b: Player, sb: { x: number; y: number },
+  time: number, smokes: SightBlocker[],
+): boolean {
+  if (!sight) return hasLineOfSight(mask, map.width, map.height, sa.x, sa.y, sb.x, sb.y, smokes);
+  return (
+    clearOfSmokes(sa.x, sa.y, sb.x, sb.y, smokes) &&
+    sight.clear(sa.x, sa.y, sight.eyeZ(a, time), sb.x, sb.y, sight.eyeZ(b, time))
+  );
+}
+
 /**
  * CT–T-parit, joilla on näköyhteys ajanhetkellä `time`, sekä tieto kumpi
  * katsoo kumpaa kohti (näkökenttä huomioiden).
  */
 export function contactsAt(
-  players: Player[], time: number, map: MapDef, mask: Uint8Array,
+  players: Player[], time: number, map: MapDef, mask: Uint8Array, sight?: Sight3D,
 ): Contact[] {
   const cts = players.filter(p => p.team === 'CT');
   const ts = players.filter(p => p.team === 'T');
   if (cts.length === 0 || ts.length === 0) return [];
   const smokes = activeSmokesAt(players, time, map);
-  const blinds = flashBlinds(players, map, mask);
+  const blinds = flashBlinds(players, map, mask, undefined, sight);
   const out: Contact[] = [];
   for (const c of cts) {
     const sc = stateAt(c, time, map.unitsPerPixel);
@@ -319,7 +354,7 @@ export function contactsAt(
     for (const t of ts) {
       const st = stateAt(t, time, map.unitsPerPixel);
       if (!st) continue;
-      if (hasLineOfSight(mask, map.width, map.height, sc.x, sc.y, st.x, st.y, smokes)) {
+      if (playersSeeEachOther(map, mask, sight, c, sc, t, st, time, smokes)) {
         out.push({
           ctName: c.name, tName: t.name, ax: sc.x, ay: sc.y, bx: st.x, by: st.y,
           ctSees: inFieldOfView(sc.x, sc.y, sc.facing, st.x, st.y) && blindRemaining(blinds, c.id, time) === 0,
@@ -370,14 +405,14 @@ function refineRise(fn: (t: number) => boolean, lo: number, hi: number): number 
  */
 export function contactIntervals(
   players: Player[], map: MapDef, mask: Uint8Array,
-  duration: number, step = 0.25,
+  duration: number, step = 0.25, sight?: Sight3D,
 ): ContactInterval[] {
   const cts = players.filter(p => p.team === 'CT');
   const ts = players.filter(p => p.team === 'T');
   if (cts.length === 0 || ts.length === 0) return [];
 
   const events = resolveUtilityEvents(players, map.unitsPerPixel);
-  const blinds = flashBlinds(players, map, mask, events);
+  const blinds = flashBlinds(players, map, mask, events, sight);
   const smokeEvents = events.filter(ev => ev.type === 'smoke');
   const smokesAt = (time: number): SightBlocker[] =>
     smokeEvents
@@ -392,7 +427,7 @@ export function contactIntervals(
         const st = stateAt(t, time, map.unitsPerPixel);
         const los =
           !!sc && !!st &&
-          hasLineOfSight(mask, map.width, map.height, sc.x, sc.y, st.x, st.y, smokesAt(time));
+          playersSeeEachOther(map, mask, sight, c, sc, t, st, time, smokesAt(time));
         return {
           los,
           // sokaistu pelaaja ei havaitse vastustajaa, vaikka tämä olisi näkökentässä

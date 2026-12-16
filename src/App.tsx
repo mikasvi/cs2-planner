@@ -45,6 +45,10 @@ import {
   stringPull,
 } from './pathfind';
 import { NavGraph, areaAt, buildNavGraph, navDistanceField, navPathPoints } from './nav';
+import { buildBvh } from './bvh';
+import { buildNavGeometry } from './navGeometry';
+import { buildNavHeightIndex } from './navHeight';
+import { createSight3D, loadTriangles } from './sight3d';
 
 type ThrowMethod = 'autoRunThrow' | 'manual';
 
@@ -135,6 +139,10 @@ export default function App() {
     mask: Uint8Array;
   } | null>(null);
   const [navGraph, setNavGraph] = useState<NavGraph | null>(null);
+  /** Kartan törmäysgeometria (kolmiot); null = ei haettu (ks. tools/tri2bin.py). */
+  const [triangles, setTriangles] = useState<Float32Array | null>(null);
+  const [geoLoading, setGeoLoading] = useState(false);
+  const [use3dSight, setUse3dSight] = useState(true);
   const [savedNames, setSavedNames] = useState<string[]>(() => listProjects());
   const [loadName, setLoadName] = useState('');
   const importRef = useRef<HTMLInputElement>(null);
@@ -171,6 +179,44 @@ export default function App() {
       cancelled = true;
     };
   }, [map]);
+
+  // kartan kolmioverkko 3D-näkölinjoille ja 3D-näkymälle (valinnainen)
+  useEffect(() => {
+    let cancelled = false;
+    setTriangles(null);
+    setGeoLoading(true);
+    loadTriangles(map.id)
+      .then(tris => {
+        if (!cancelled) setTriangles(tris);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setGeoLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [map]);
+
+  const navHeights = useMemo(() => (navGraph ? buildNavHeightIndex(navGraph) : null), [navGraph]);
+  /**
+   * Näkölinjojen geometria: oikea törmäysgeometria, jos haettu; muuten
+   * nav-verkosta päätelty arvio (lattiat, seinät, korokkeet, reunukset).
+   */
+  const geometry = useMemo(() => {
+    if (triangles) return { tris: triangles, source: 'map' as const };
+    if (navGraph && navHeights && mapVision) {
+      return { tris: buildNavGeometry(navGraph, navHeights, map, mapVision.mask), source: 'nav' as const };
+    }
+    return null;
+  }, [triangles, navGraph, navHeights, map, mapVision]);
+  /** BVH-puu säteenseurantaan (rakennetaan kerran per kartta). */
+  const bvh = useMemo(() => (geometry ? buildBvh(geometry.tris) : null), [geometry]);
+  /** 3D-näkölinjat, kun geometria ja nav-verkko ovat saatavilla; muuten 2D-maski. */
+  const sight = useMemo(
+    () => (use3dSight && bvh && navHeights ? createSight3D(bvh, navHeights, map) : undefined),
+    [use3dSight, bvh, navHeights, map],
+  );
 
   /** Heiton lähtöpiste: rivin klikkauksella valittu tai oletuksena viimeinen. */
   const effectiveWpIndex = selected
@@ -215,15 +261,15 @@ export default function App() {
   /** Näköyhteydet nykyhetkellä (piirretään kartalle). */
   const contacts = useMemo(() => {
     if (!showVision || !mapVision) return [];
-    return contactsAt(simPlayers, time, map, mapVision.mask);
-  }, [simPlayers, time, map, mapVision, showVision]);
+    return contactsAt(simPlayers, time, map, mapVision.mask, sight);
+  }, [simPlayers, time, map, mapVision, showVision, sight]);
 
   /** Heitot realistisin säännöin (sytyttimet, ilmaräjähdykset, savun sammuttamat molotovit). */
   const utilities = useMemo(() => resolveUtilityEvents(simPlayers, map.unitsPerPixel), [simPlayers, map]);
   /** Flashien sokaisut koko kierrokselta (vaatii seinämaskin näköyhteyteen). */
   const blinds = useMemo<FlashBlind[]>(
-    () => (mapVision ? flashBlinds(simPlayers, map, mapVision.mask, utilities) : []),
-    [simPlayers, map, mapVision, utilities],
+    () => (mapVision ? flashBlinds(simPlayers, map, mapVision.mask, utilities, sight) : []),
+    [simPlayers, map, mapVision, utilities, sight],
   );
   /** Jäljellä oleva sokaisu pelaajittain nykyhetkellä. */
   const blinded = useMemo(() => {
@@ -274,8 +320,8 @@ export default function App() {
   /** Kohtaamisvälit koko kierrokselle (aikajana + lista). */
   const contactIvs = useMemo(() => {
     if (!showVision || !mapVision) return [];
-    return contactIntervals(simPlayers, map, mapVision.mask, duration);
-  }, [simPlayers, map, mapVision, duration, showVision]);
+    return contactIntervals(simPlayers, map, mapVision.mask, duration, undefined, sight);
+  }, [simPlayers, map, mapVision, duration, showVision, sight]);
 
   /** Navigointiruudukko reittihaulle (rakennetaan kerran per kartta). */
   const navGrid = useMemo<NavGrid | null>(() => {
@@ -1014,6 +1060,25 @@ export default function App() {
                 ? `Nav-verkko käytössä (${navGraph.n} aluetta): reitit huomioivat laatikot, portaat ja hypyt.`
                 : 'Ei nav-verkkoa tälle kartalle – reititys pikselimaskilla (ks. README: nav2json).'}
             </p>
+            {geometry && navGraph ? (
+              <>
+                <label className="toggle-row">
+                  <input type="checkbox" checked={use3dSight} onChange={e => setUse3dSight(e.target.checked)} />
+                  3D-näkölinjat ({geometry.source === 'map' ? 'karttageometria' : 'arvio nav-verkosta'})
+                </label>
+                <p className="hint">
+                  {geometry.source === 'map'
+                    ? `Oikea törmäysgeometria (${Math.round(geometry.tris.length / 9 / 1000)} k kolmiota): korkeudet, laatikot ja ikkunat huomioidaan.`
+                    : 'Esteet päätelty nav-verkosta: korkeuserot, laatikot ja reunukset huomioidaan, ikkunat ja matalat seinät tulkitaan seiniksi. Oikea geometria: ks. README.'}
+                </p>
+              </>
+            ) : (
+              <p className="hint">
+                {geoLoading
+                  ? 'Ladataan karttageometriaa…'
+                  : 'Ei nav-verkkoa – näkölinjat tutkakuvan seinistä.'}
+              </p>
+            )}
           </section>
 
           {demo && (
@@ -1514,6 +1579,7 @@ export default function App() {
               contacts={contacts}
               cameraMode={cameraMode}
               navGraph={navGraph}
+              triangles={geometry?.tris ?? null}
             />
           </Suspense>
         ) : (

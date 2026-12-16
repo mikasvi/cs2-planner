@@ -121,7 +121,14 @@ Kun tämä toimii luotettavasti, uudet ominaisuudet on helpompi lisätä.
       silmin -kamera
 - [x] **v0.26:** 3D vaihe 2 – korkeudet nav-verkosta: porrastettu lattia,
       pelaajat ja utilityt oikealla korkeudella, kerrokset eivät sekoitu
-- [ ] 3D vaihe 3: oikea karttageometria ja 3D-näkölinjat (awpy:n kolmioverkko)
+- [x] **v0.27:** 3D vaihe 3 – karttageometria (awpy:n kolmioverkko, `npm run tris`)
+      ja 3D-näkölinjat BVH-säteenseurannalla: kohtaamiset ja flashit silmästä
+      silmään, 3D-näkymässä oikea geometria ja kattojen leikkaus
+- [x] Ilman CS2:ta: likimääräinen geometria nav-verkosta (+ seinämaski) oletuksena;
+      awpy:n latauspalvelin 403 → tools/vphys2tri.py purkaa geometrian omasta CS2:sta
+- [ ] Varmista 3D-näkölinjat oikealla geometrialla (näkymättömät clip-seinät?) ja
+      vertaa nav-arviota siihen
+- [ ] Näkökenttäkartiot (2D-kartta) 3D-geometriasta
 - [ ] 3D vaihe 4: kaksintaistelumalli (reaktioaika, tulinopeus, tarkkuus) ja
       ampumisen visualisointi
 - [ ] HE:n vahinko etäisyyden ja panssarin mukaan

@@ -4,3 +4,7 @@ dist
 
 # Valven tutkakuvat: ei versionhallintaan (npm run maps)
 public/maps/*.png
+
+# Valven karttageometria (awpy get tris + tools/tri2bin.py)
+public/tris/
+__pycache__/

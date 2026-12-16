@@ -69,7 +69,7 @@ export function areaHeightAt(g: NavGraph, i: number, x: number, y: number): numb
 }
 
 /** Alueet, joiden sisällä piste (x, y) on. */
-function areasAt(idx: NavHeightIndex, x: number, y: number): number[] {
+export function areasAt(idx: NavHeightIndex, x: number, y: number): number[] {
   const c = Math.floor(x / idx.cell);
   const r = Math.floor(y / idx.cell);
   if (c < 0 || r < 0 || c >= idx.cols || r >= idx.rows) return [];
