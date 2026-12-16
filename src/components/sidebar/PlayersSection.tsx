@@ -11,6 +11,10 @@ interface Props {
   mode: Mode;
   /** Pelaajat, joiden reitti kulkee palavan molotovin läpi. */
   inFire: Set<string>;
+  /** Kaatumishetket. */
+  deaths: Map<string, number>;
+  /** HP kierroksen lopussa. */
+  finalHp: Map<string, number>;
   onAdd: (team: Team) => void;
   onSelect: (id: string) => void;
   onRemove: (id: string) => void;
@@ -39,6 +43,17 @@ export function PlayersSection(p: Props) {
             <span className="meta">
               {pl.waypoints.length - 1} pistettä ·{' '}
               {routeEndTime(p.simPlayers.find(q => q.id === pl.id) ?? pl, p.unitsPerPixel).toFixed(0)} s
+              {p.deaths.has(pl.id) ? (
+                <span className="dead-inline" title="Kaatuu arviolta tällä hetkellä">
+                  {' '}· ✝ {p.deaths.get(pl.id)!.toFixed(1)} s
+                </span>
+              ) : (
+                (p.finalHp.get(pl.id) ?? 100) < 100 && (
+                  <span className="hurt-inline" title="HP kierroksen lopussa">
+                    {' '}· {Math.ceil(p.finalHp.get(pl.id)!)} HP
+                  </span>
+                )
+              )}
               {p.inFire.has(pl.id) && (
                 <span className="warn-inline" title="Reitti kulkee palavan molotovin läpi">
                   {' '}⚠

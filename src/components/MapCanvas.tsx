@@ -49,6 +49,8 @@ interface Props {
   shots: ShotLine[];
   /** Kaksintaistelumallin mukaan kaatuneet pelaajat (id:t). */
   killed: Set<string>;
+  /** Vahinkoa ottaneiden elossa olevien pelaajien HP nykyhetkellä. */
+  hp: Record<string, number>;
   /** Kartta-annotaatiot ja valittu annotaatio. */
   annotations: Annotation[];
   selectedAnnotationId: string | null;
@@ -184,7 +186,7 @@ function clampView(map: MapDef, v: View): View {
   };
 }
 
-export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadius, selectedWpIndex, mapImage, contacts, fovCones, demoPlayers, utilities, blinded, shots, killed, annotations, selectedAnnotationId, annotationColor, onAnnotationCreate, onAnnotationMove, onMapClick, onMapRightClick, onWaypointMove, onWaypointAim }: Props) {
+export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadius, selectedWpIndex, mapImage, contacts, fovCones, demoPlayers, utilities, blinded, shots, killed, hp, annotations, selectedAnnotationId, annotationColor, onAnnotationCreate, onAnnotationMove, onMapClick, onMapRightClick, onWaypointMove, onWaypointAim }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -655,6 +657,27 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
       ctx.strokeText(p.name, pos.x, pos.y - r - px(8));
       ctx.fillText(p.name, pos.x, pos.y - r - px(8));
 
+      // HP-palkki pelaajan alla, kun pelaaja on ottanut vahinkoa
+      const health = hp[p.id];
+      if (health !== undefined && !killed.has(p.id)) {
+        const bw = r * 2 + px(6);
+        const bh = px(4);
+        const bx = pos.x - bw / 2;
+        const by = pos.y + r + px(4);
+        ctx.fillStyle = 'rgba(13, 15, 20, 0.85)';
+        ctx.fillRect(bx - px(1), by - px(1), bw + px(2), bh + px(2));
+        ctx.fillStyle = health > 60 ? '#5ad17a' : health > 25 ? '#e8c94b' : '#ff5a5a';
+        ctx.fillRect(bx, by, (bw * health) / 100, bh);
+        ctx.font = `700 ${px(10)}px system-ui, sans-serif`;
+        ctx.strokeStyle = 'rgba(13, 15, 20, 0.9)';
+        ctx.lineWidth = px(3);
+        ctx.fillStyle = '#ffffff';
+        const hpText = `${Math.ceil(health)}`;
+        ctx.strokeText(hpText, pos.x + bw / 2 + px(10), by + bh / 2);
+        ctx.fillText(hpText, pos.x + bw / 2 + px(10), by + bh / 2);
+      }
+      const labelY = pos.y + r + px(health !== undefined ? 18 : 10);
+
       // flashin sokaisema: valkoinen hehku + jäljellä oleva aika pelaajan alla
       const blind = blinded[p.id] ?? 0;
       if (blind > 0) {
@@ -672,11 +695,11 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
         ctx.lineWidth = px(3);
         ctx.fillStyle = '#ffffff';
         const label = `sokaistu ${blind.toFixed(1)} s`;
-        ctx.strokeText(label, pos.x, pos.y + r + px(10));
-        ctx.fillText(label, pos.x, pos.y + r + px(10));
+        ctx.strokeText(label, pos.x, labelY);
+        ctx.fillText(label, pos.x, labelY);
       }
 
-      // kaatunut (kaksintaistelumallin arvio): risti pelaajan päälle
+      // kaatunut (arvio): risti pelaajan päälle
       if (killed.has(p.id)) {
         ctx.save();
         ctx.strokeStyle = '#ff5a5a';
@@ -753,7 +776,7 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
     }
 
     ctx.restore();
-  }, [map, players, selectedId, time, size, scale, ox, oy, dpr, mapImage, showSoundRadius, selectedWpIndex, contacts, fovCones, demoPlayers, dragPos, aimDrag, mode, utilities, blinded, shots, killed, annotations, selectedAnnotationId, draft, annDrag]);
+  }, [map, players, selectedId, time, size, scale, ox, oy, dpr, mapImage, showSoundRadius, selectedWpIndex, contacts, fovCones, demoPlayers, dragPos, aimDrag, mode, utilities, blinded, shots, killed, hp, annotations, selectedAnnotationId, draft, annDrag]);
 
   function toMapCoords(e: { clientX: number; clientY: number }): { x: number; y: number } {
     const rect = canvasRef.current!.getBoundingClientRect();

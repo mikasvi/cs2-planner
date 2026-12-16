@@ -28,8 +28,10 @@ interface Props {
   players: Player[];
   /** Reitin kesto liipaisimet huomioiden. */
   routeSeconds: number;
-  /** Arvioitu kaatumishetki, jos pelaaja kaatuu. */
-  diesAt: number | undefined;
+  /** Arvioitu kaatuminen ja sen syy, jos pelaaja kaatuu. */
+  death: { at: number; cause: string } | undefined;
+  /** Pelaajan ottamat vahingot (tulen tikit yhdistetty). */
+  damage: { time: number; amount: number; label: string }[];
   mode: Mode;
   onModeChange: (mode: Mode) => void;
   throwMethod: ThrowMethod;
@@ -98,11 +100,22 @@ export function RoutePanel(p: Props) {
           </select>
         </label>
       </div>
-      {p.diesAt !== undefined && (
+      {p.death && (
         <p className="hint death-note">
-          Kaatuu arviolta {p.diesAt.toFixed(2)} s kohdalla: pysähtyy, ei enää näe eikä näy, eikä heitä myöhempiä
-          heittoja.
+          Kaatuu arviolta {p.death.at.toFixed(2)} s kohdalla ({p.death.cause}): pysähtyy, ei enää näe eikä näy, eikä
+          heitä myöhempiä heittoja.
         </p>
+      )}
+      {p.damage.length > 0 && (
+        <ul className="damage-list" title="Vahinko kierroksen aikana (HP kulkee kohtaamisesta toiseen)">
+          {p.damage.map((d, k) => (
+            <li key={k}>
+              <span className="contact-time">{d.time.toFixed(1)} s</span>
+              <span>{d.label}</span>
+              <span className="damage-amount">−{Math.round(d.amount)}</span>
+            </li>
+          ))}
+        </ul>
       )}
       <div className="btn-row">
         <button className={`btn ${mode.kind === 'route' ? 'active' : ''}`} onClick={() => p.onModeChange({ kind: 'route' })}>

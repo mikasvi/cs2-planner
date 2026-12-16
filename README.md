@@ -27,9 +27,12 @@ round. The user interface and the rest of this document are in Finnish.
   collision geometry when it has been extracted
 - **Duel model:** seeded Monte Carlo per contact (reaction time, fire rate,
   armor, headshots, range, spray and movement inaccuracy, per-player skill)
-- **Round resolution:** a death freezes the player, removes them from
-  vision and utility and fires triggers waiting on them. The round is
-  re-simulated until deaths reach a fixed point
+- **Health and damage:** HP carries through the round. HE grenades
+  (distance falloff, armor, walls), molotov fire and earlier duels all
+  reduce it, and a weakened player starts the next duel with what is left
+- **Round resolution:** a death from any source freezes the player,
+  removes them from vision and utility and fires triggers waiting on them.
+  The round is re-simulated until deaths and damage reach a fixed point
 - **3D view:** Three.js scene with nav-mesh floor heights, player figures,
   smokes, fire, flashes and shot tracers; orbit, follow and first-person
   cameras. Loaded lazily as a separate bundle
@@ -53,7 +56,7 @@ toistetaan aikajanalla ylhäältä 2D-kartalla tai 3D-näkymässä. Sovellus
 arvioi, kuka näkee kenet ensin, kuka voittaa kunkin kaksintaistelun ja miten
 kaatumiset muuttavat loppukierrosta.
 
-Versio 0.29. Kehityksen vaiheet ja jatkoideat ovat tiedostossa
+Versio 0.30. Kehityksen vaiheet ja jatkoideat ovat tiedostossa
 [SUUNNITELMA.md](SUUNNITELMA.md).
 
 ## Ominaisuudet
@@ -121,10 +124,17 @@ Versio 0.29. Kehityksen vaiheet ja jatkoideat ovat tiedostossa
   eco-kierroksen mallintamiseen
 - Laukaukset näkyvät luotiviivoina ja suuliekkeinä, tapot ristinä kartalla
   ja merkkinä aikajanalla
+- **HP kulkee kierroksen läpi:** HE, molotovin tuli ja aiemmat
+  kaksintaistelut vähentävät sitä, ja kaksintaistelu alkaa sillä HP:lla,
+  joka pelaajalla on vastustajan huomatessaan. HE tai tuli voi myös kaataa
+  suoraan
+- HP näkyy palkkina 2D-kartalla ja tekstinä 3D-näkymässä. Pelaajalistassa
+  näkyy kaatumishetki tai loppukierroksen HP, valitun pelaajan paneelissa
+  hänen ottamansa vahingot ja kohtaamislistassa HP kaksintaistelun alussa
 - Kaatunut pelaaja pysähtyy, ei enää näe, näy eikä sokaistu, eikä heitä
   myöhempiä heittojaan. Häntä odottavat liipaisimet laukeavat
-  kaatumishetkellä. Koska kaatumiset muuttavat kohtaamisia ja kohtaamiset
-  kaatumisia, kierros lasketaan uudelleen, kunnes kaatumiset vakiintuvat
+  kaatumishetkellä. Koska kaatumiset ja vahingot muuttavat kohtaamisia ja
+  kohtaamiset niitä, kierros lasketaan uudelleen, kunnes ne vakiintuvat
 
 ### 3D-näkymä
 
@@ -194,7 +204,7 @@ komennolla `npm run build`.
 npm test
 ```
 
-98 Vitest-testiä kattavat muun muassa:
+106 Vitest-testiä kattavat muun muassa:
 
 - aikataulutuksen, katsomissuunnan ja liipaisimet (`sim`, `sync`)
 - reitinhaun, näkölinjat, näkökartiot ja kohtaamiset (`pathfind`)
@@ -203,7 +213,8 @@ npm test
 - heitot, sokaisun ja molotovit (`utility`)
 - nav-verkon korkeudet, nav-verkosta päätellyn geometrian, säteenseurannan
   ja 3D-näkölinjat (`navHeight`, `navGeometry`, `bvh`, `sight3d`, `scene3d`)
-- kaksintaistelut ja kierroksen ratkaisun kaatumisineen (`duel`, `round`)
+- kaksintaistelut, HE:n ja tulen vahingon sekä kierroksen ratkaisun
+  kaatumisineen (`duel`, `damage`, `round`)
 - kumoamishistorian ja annotaatiot (`history`, `annotations`)
 
 ## Rakenne
@@ -223,7 +234,7 @@ npm test
 | `src/vision.ts` | Näkölinjat, näkökentät, kohtaamiset ja sokaisut |
 | `src/navHeight.ts`, `src/navGeometry.ts` | Korkeudet ja esteet nav-verkosta |
 | `src/bvh.ts`, `src/sight3d.ts` | Säteenseuranta ja 3D-näkölinjat |
-| `src/duel.ts`, `src/round.ts` | Kaksintaistelut ja kierroksen ratkaisu kaatumisineen |
+| `src/duel.ts`, `src/damage.ts`, `src/round.ts` | Kaksintaistelut, vahinko ja HP sekä kierroksen ratkaisu |
 | `tools/` | Tutkakuvien haku sekä nav-verkon, geometrian ja demojen muunnos (Python) |
 
 ## Lisätiedot
@@ -294,10 +305,27 @@ päähän. Vahinko lasketaan kohteen panssarin mukaan: kypärä suojaa päätä 
 liivi vartaloa. Esimerkiksi AK-47 tappaa yhdellä pääosumalla kypärän läpi,
 M4A4 ei, ja AWP tappaa osumalla vartaloon. Veitsellä ei ammuta.
 
-Kohtaaminen, jossa pelaaja kaatui, lasketaan täydellä pituudellaan, ja
-kaatuminen katkaisee hänen muut kohtaamisensa. Aseiden arvot ovat
-likiarvoja, ja malli on suunnittelun apu, ei tarkka pelisimulaatio. HE:n
-vahinkoa ei vielä mallinneta.
+Kaksintaistelu alkaa sillä HP:lla, joka pelaajilla on, kun ensimmäinen
+osapuoli huomaa toisen. Kohtaaminen, jossa pelaaja kaatui, lasketaan
+täydellä pituudellaan, ja kaatuminen katkaisee hänen muut kohtaamisensa.
+Aseiden arvot ovat likiarvoja, ja malli on suunnittelun apu, ei tarkka
+pelisimulaatio.
+
+### Vahinko ja HP
+
+Jokaisella pelaajalla on kierroksen alussa 100 HP. Vahinkoa tulee kolmesta
+lähteestä:
+
+- **HE:** enintään 98 vahinkoa räjähdyskohdassa. Vahinko vähenee
+  etäisyyden mukaan ja on käytännössä nolla noin 350 yksikön päässä. Liivi
+  päästää läpi noin 57 % vahingosta. Seinä suojaa (3D-geometria tai
+  seinämaski), savu ei. Myös omat pelaajat ottavat vahinkoa.
+- **Molotov:** noin 40 HP/s niin kauan kuin pelaaja on tulessa. Panssari ei
+  suojaa.
+- **Kaksintaistelut:** edustavan toiston osumat. Voittaja jatkaa seuraavaan
+  kohtaamiseen sillä HP:lla, joka hänelle jäi.
+
+Arvot ovat likiarvoja CS2:n arvoista.
 
 ### Demon tuonti
 

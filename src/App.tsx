@@ -13,6 +13,7 @@ import { FlashList } from './components/sidebar/FlashList';
 import { MapSection } from './components/sidebar/MapSection';
 import { PlayersSection } from './components/sidebar/PlayersSection';
 import { RouteEdits, RoutePanel, ThrowMethod } from './components/sidebar/RoutePanel';
+import { describeBlow } from './damage';
 import { DemoRound, demoStateAt, demoTrailAt, parseDemoFile } from './demo';
 import { CommitOptions, Updater, useHistory } from './history';
 import { useMapData } from './hooks/useMapData';
@@ -439,6 +440,8 @@ export default function App() {
             selectedId={selectedId}
             mode={mode}
             inFire={inFire}
+            deaths={sim.deaths}
+            finalHp={sim.finalHp}
             onAdd={team => setMode({ kind: 'addPlayer', team })}
             onSelect={selectPlayer}
             onRemove={removePlayer}
@@ -465,7 +468,11 @@ export default function App() {
               player={selected}
               players={players}
               routeSeconds={routeEndTime(simSelected ?? selected, map.unitsPerPixel)}
-              diesAt={sim.deaths.get(selected.id)}
+              death={(() => {
+                const d = sim.deathInfo.get(selected.id);
+                return d && { at: d.at, cause: describeBlow(d.blow) };
+              })()}
+              damage={sim.damageFor(selected.id)}
               mode={mode}
               onModeChange={setMode}
               throwMethod={throwMethod}
@@ -509,6 +516,7 @@ export default function App() {
               triangles={geometry?.tris ?? null}
               shots={sim.shotLines}
               killed={sim.killed}
+              hp={sim.hp}
             />
           </Suspense>
         ) : (
@@ -519,6 +527,7 @@ export default function App() {
             blinded={sim.blinded}
             shots={sim.shotLines}
             killed={sim.killed}
+            hp={sim.hp}
             annotations={annotations}
             selectedAnnotationId={selectedAnnId}
             annotationColor={annColor}

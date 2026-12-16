@@ -41,6 +41,8 @@ interface Props {
   shots: ShotLine[];
   /** Kaksintaistelumallin mukaan kaatuneet pelaajat. */
   killed: Set<string>;
+  /** Vahinkoa ottaneiden elossa olevien pelaajien HP nykyhetkellä. */
+  hp: Record<string, number>;
 }
 
 const TEAM_COLOR: Record<Team, string> = { CT: '#5aa2e8', T: '#e8b34b' };
@@ -408,7 +410,7 @@ export default function Map3D(props: Props) {
         footYByName.set(pl.name, fy);
         fig.group.position.set(s.x, fy, s.y);
         fig.group.rotation.y = facingToRotationY(s.facing);
-        // kaatunut (kaksintaistelumallin arvio): figuuri makaa harmaana
+        // kaatunut (arvio): figuuri makaa harmaana
         const dead = p.killed.has(pl.id);
         fig.group.rotation.z = dead ? Math.PI / 2 : 0;
         if (dead) fig.group.position.y += capsuleR;
@@ -418,7 +420,11 @@ export default function Map3D(props: Props) {
         const blind = p.blinded[pl.id] ?? 0;
         fig.body.emissive.set(blind > 0 ? '#ffffff' : '#000000');
         fig.body.emissiveIntensity = blind > 0 ? Math.min(1, blind / 2) : 0;
-        const text = blind > 0 ? `sokaistu ${blind.toFixed(1)} s` : ' ';
+        const health = dead ? undefined : p.hp[pl.id];
+        const text =
+          [health !== undefined ? `${Math.ceil(health)} HP` : null, blind > 0 ? `sokaistu ${blind.toFixed(1)} s` : null]
+            .filter(Boolean)
+            .join(' · ') || ' ';
         if (text !== fig.blindText) {
           fig.group.remove(fig.blindLabel);
           disposeObject(fig.blindLabel);

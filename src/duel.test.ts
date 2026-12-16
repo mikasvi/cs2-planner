@@ -67,6 +67,17 @@ describe('kaksintaistelumalli', () => {
     expect(unaware.pT).toBe(0);
   });
 
+  it('heikentynyt pelaaja häviää helpommin', () => {
+    const iv = contact(0.1, 0.1);
+    const fresh = simulateDuel(standing('CT1', 'CT', 0), standing('T1', 'T', 100), iv, UPP);
+    const hurt = simulateDuel(standing('CT1', 'CT', 0), standing('T1', 'T', 100), iv, UPP, 400, { ct: 100, t: 20 });
+    expect(hurt.pCt).toBeGreaterThan(fresh.pCt + 0.15);
+    expect(hurt.startHp.t).toBe(20);
+    // duelsFor välittää HP:n kohtaamisen alusta
+    const [d] = duelsFor([standing('CT1', 'CT', 0), standing('T1', 'T', 100)], [iv], UPP, id => (id === 'T1' ? 20 : 100));
+    expect(d.startHp).toEqual({ ct: 100, t: 20 });
+  });
+
   it('toisessa kohtaamisessa kaatunut ei ammu enää', () => {
     // T2 (AWP) näkee CT1:n heti, CT1 näkee T1:n vasta myöhemmin
     const ps = [standing('CT1', 'CT', 0), standing('T1', 'T', 100), standing('T2', 'T', 120, 'awp')];

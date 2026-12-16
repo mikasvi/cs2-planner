@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { resolveRound } from './round';
 import { stateAt, utilityEvents } from './sim';
 import { resolveTriggers, triggerKey } from './sync';
+import { DamageEvent } from './damage';
 import { Player } from './types';
 import { ContactInterval } from './vision';
 
@@ -70,6 +71,34 @@ describe('kaatuminen', () => {
     expect(r.plan.players.find(p => p.id === 'CT1')!.diesAt).toBeCloseTo(r.deaths.get('CT1')!);
     expect(r.passes).toBe(2);
     expect(calls).toBe(2);
+  });
+
+  it('HE:n vahinko heikentää ennen kaksintaistelua', () => {
+    const ps = [standing('CT1', 'CT', 0), standing('T1', 'T', 100)];
+    const iv: ContactInterval = { ctId: 'CT1', tId: 'T1', ctName: 'CT1', tName: 'T1', start: 2, end: 10, ctSeesAt: 2, tSeesAt: 2 };
+    const he = (sim: Player[]): DamageEvent[] =>
+      sim.find(p => p.id === 'CT1')!.diesAt !== undefined && sim.find(p => p.id === 'CT1')!.diesAt! < 1
+        ? []
+        : [{ playerId: 'CT1', time: 1, amount: 80, source: 'he', byId: 'T9', byName: 'T9', byTeam: 'T' }];
+    const even = resolveRound(ps, UPP, () => [iv]);
+    const hurt = resolveRound(ps, UPP, () => [iv], he);
+    expect(hurt.duels[0].startHp.ct).toBe(20);
+    expect(hurt.duels[0].pT).toBeGreaterThan(even.duels[0].pT + 0.2);
+    expect(hurt.deathInfo.get('CT1')?.blow.source).toBe('duel');
+  });
+
+  it('tuleen kaatunut pysähtyy eikä kohtaa enää', () => {
+    const ps = [standing('CT1', 'CT', 0), standing('T1', 'T', 100)];
+    const iv: ContactInterval = { ctId: 'CT1', tId: 'T1', ctName: 'CT1', tName: 'T1', start: 2, end: 10, ctSeesAt: 2, tSeesAt: null };
+    const fire = (): DamageEvent[] =>
+      Array.from({ length: 30 }, (_, i) => ({
+        playerId: 'CT1', time: 0.1 * (i + 1), amount: 8, source: 'fire' as const, byId: 'T1', byName: 'T1', byTeam: 'T' as const,
+      }));
+    const r = resolveRound(ps, UPP, sim => (sim.find(p => p.id === 'CT1')!.diesAt! <= 2 ? [] : [iv]), fire);
+    expect(r.deaths.get('CT1')).toBeCloseTo(1.3);
+    expect(r.deathInfo.get('CT1')!.blow.source).toBe('fire');
+    expect(r.intervals).toHaveLength(0);
+    expect(r.duels).toHaveLength(0);
   });
 
   it('ilman kaatumisia riittää yksi kierros', () => {

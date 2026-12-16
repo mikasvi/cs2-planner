@@ -1,5 +1,4 @@
-import { DuelResult, describeDuel } from '../../duel';
-import { duelKey } from '../../hooks/useRoundSimulation';
+import { DuelResult, describeDuel, duelKey } from '../../duel';
 import { ContactInterval, describeContact } from '../../vision';
 import { contactColor } from '../Timeline';
 
@@ -43,6 +42,11 @@ export function ContactList({ intervals, duelByContact, onJump }: Props) {
                     <span style={{ width: `${d.pT * 100}%`, background: '#e8b34b' }} />
                   </span>
                   {describeDuel(d)}
+                </div>
+              )}
+              {d && (d.startHp.ct < 100 || d.startHp.t < 100) && (
+                <div className="meta" title="HP kohtaamisen alussa (aiemmat osumat, HE ja tuli)">
+                  HP alussa: {iv.ctName} {Math.ceil(d.startHp.ct)} · {iv.tName} {Math.ceil(d.startHp.t)}
                 </div>
               )}
             </li>

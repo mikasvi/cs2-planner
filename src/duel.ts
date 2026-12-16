@@ -1,4 +1,5 @@
 import { stateAt } from './sim';
+import { MAX_HP } from './damage';
 import { ArmorLevel, MoveModeId, Player, SkillLevel, Team, WeaponId } from './types';
 import { ContactInterval } from './vision';
 
@@ -69,7 +70,6 @@ export const ARMORS: Record<ArmorLevel, string> = {
 const REACTION_SD_SEC = 0.05;
 /** Toistojen määrä tulosta kohden. */
 const TRIALS = 400;
-const MAX_HP = 100;
 /** Sarjan rekyyli nollautuu, kun laukausten väli on vähintään tämä (s). */
 const SPRAY_RESET_SEC = 0.4;
 
@@ -104,7 +104,12 @@ export interface DuelResult {
   shots: DuelShot[];
   /** Kohtaaminen katkesi, koska osapuoli kaatui toisessa kohtaamisessa. */
   cut?: { at: number; victimName: string };
+  /** HP kohtaamisen alussa. */
+  startHp: StartHp;
 }
+
+/** Kohtaamisen (ja sen kaksintaistelun) tunniste. */
+export const duelKey = (d: { ctId: string; tId: string; start: number }) => `${d.ctId}|${d.tId}|${d.start}`;
 
 /** Siemennetty satunnaisluku (mulberry32). */
 function rng(seed: number) {
@@ -147,17 +152,27 @@ interface Shooter {
   seesAt: number | null;
   skill: SkillLevel;
   armor: ArmorLevel;
+  /** HP kohtaamisen alussa. */
+  hp: number;
 }
 
-function shooter(p: Player, team: Team, seesAt: number | null): Shooter {
-  return { player: p, team, weapon: WEAPON_STATS[p.weapon], seesAt, skill: p.skill ?? 'avg', armor: p.armor ?? 'full' };
+function shooter(p: Player, team: Team, seesAt: number | null, hp: number): Shooter {
+  return {
+    player: p, team, weapon: WEAPON_STATS[p.weapon], seesAt, skill: p.skill ?? 'avg', armor: p.armor ?? 'full', hp,
+  };
+}
+
+/** Pelaajien HP kohtaamisen alussa (oletus: täysi). */
+export interface StartHp {
+  ct: number;
+  t: number;
 }
 
 /** Yksi toisto: palauttaa voittajan, tappoajan ja laukaukset. */
 function runTrial(
   a: Shooter, b: Shooter, iv: ContactInterval, upp: number, rand: () => number,
 ): { winner: Team | null; killTime: number | null; shots: DuelShot[] } {
-  const hp: Record<Team, number> = { CT: MAX_HP, T: MAX_HP };
+  const hp: Record<Team, number> = { [a.team]: a.hp, [b.team]: b.hp } as Record<Team, number>;
   const shots: DuelShot[] = [];
   const gauss = () => {
     // Box–Muller
@@ -200,9 +215,12 @@ function runTrial(
 }
 
 /** Arvioi yhden kohtaamisen lopputuloksen. */
-export function simulateDuel(ct: Player, t: Player, iv: ContactInterval, upp: number, trials = TRIALS): DuelResult {
-  const A = shooter(ct, 'CT', iv.ctSeesAt);
-  const B = shooter(t, 'T', iv.tSeesAt);
+export function simulateDuel(
+  ct: Player, t: Player, iv: ContactInterval, upp: number, trials = TRIALS,
+  startHp: StartHp = { ct: MAX_HP, t: MAX_HP },
+): DuelResult {
+  const A = shooter(ct, 'CT', iv.ctSeesAt, startHp.ct);
+  const B = shooter(t, 'T', iv.tSeesAt, startHp.t);
   const rand = rng(hashString(`${ct.id}|${t.id}|${iv.start.toFixed(3)}`));
   const runs = Array.from({ length: trials }, () => runTrial(A, B, iv, upp, rand));
   const ctWins = runs.filter(r => r.winner === 'CT');
@@ -219,6 +237,7 @@ export function simulateDuel(ct: Player, t: Player, iv: ContactInterval, upp: nu
     pCt, pT, pNone, winner,
     killTime: winner ? rep?.killTime ?? null : null,
     shots: rep?.shots ?? [],
+    startHp,
   };
 }
 
@@ -231,7 +250,11 @@ const RESOLVE_ROUNDS = 6;
  * katkaistaan kaatumishetkeen. Koska katkaisu voi muuttaa toisen
  * kohtaamisen tulosta, ratkaisu toistetaan, kunnes kaatumiset vakiintuvat.
  */
-export function duelsFor(players: Player[], intervals: ContactInterval[], upp: number): DuelResult[] {
+export function duelsFor(
+  players: Player[], intervals: ContactInterval[], upp: number,
+  /** Pelaajan HP ennen hetkeä `time` (aiemmat osumat, HE, tuli); oletus täysi. */
+  hpOf: (playerId: string, time: number) => number = () => MAX_HP,
+): DuelResult[] {
   const byId = new Map(players.map(p => [p.id, p]));
   const pairs = intervals
     .map((iv, k) => ({ iv, k, ct: byId.get(iv.ctId), t: byId.get(iv.tId) }))
@@ -252,12 +275,16 @@ export function duelsFor(players: Player[], intervals: ContactInterval[], upp: n
           cut = { at: d.at, victimName: p.name };
         }
       }
+      // HP silloin, kun ensimmäinen osapuoli huomaa toisen (ampuminen alkaa vasta silloin)
+      const seen = [iv.ctSeesAt, iv.tSeesAt].filter((x): x is number => x !== null);
+      const from = seen.length > 0 ? Math.min(...seen) : iv.start;
+      const startHp = { ct: hpOf(ct.id, from), t: hpOf(t.id, from) };
       const r = end <= iv.start
         ? {
-            ...simulateDuel(ct, t, { ...iv, end: iv.start }, upp, 1),
+            ...simulateDuel(ct, t, { ...iv, end: iv.start }, upp, 1, startHp),
             pCt: 0, pT: 0, pNone: 1, winner: null, killTime: null, shots: [],
           }
-        : simulateDuel(ct, t, { ...iv, end }, upp);
+        : simulateDuel(ct, t, { ...iv, end }, upp, TRIALS, startHp);
       return { ...r, end: iv.end, ...(cut ? { cut } : {}) };
     });
     const next = new Map<string, { at: number; k: number }>();

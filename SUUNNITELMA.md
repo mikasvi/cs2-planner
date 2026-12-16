@@ -135,6 +135,8 @@ Kun tämä toimii luotettavasti, uudet ominaisuudet on helpompi lisätä.
 - [x] **v0.29:** kaatunut pysähtyy, ei näe, näy eikä heitä; liipaisimet
       laukeavat kaatumiseen; kierros ratkaistaan kiintopisteeseen;
       pelaajakohtainen taitotaso ja panssari
-- [ ] HE:n vahinko etäisyyden ja panssarin mukaan
+- [x] **v0.30:** HP kulkee kierroksen läpi: HE:n vahinko (etäisyys, panssari,
+      seinät), molotovin tuli ja kaksintaistelujen osumat; kaatuminen mistä
+      tahansa syystä; HP näkyviin 2D/3D-näkymään ja listoihin
 - [ ] Yhteistyötila (usea käyttäjä suunnittelee samanaikaisesti; vaatii
       backendin)

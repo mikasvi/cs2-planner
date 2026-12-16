@@ -1,10 +1,11 @@
 import { useMemo } from 'react';
-import { DuelResult, describeDuel, killedAt, shotLinesAt } from '../duel';
+import { MAX_HP, damageSummary, describeBlow, environmentDamage, hpAt } from '../damage';
+import { DuelResult, duelKey, shotLinesAt } from '../duel';
 import { resolveRound } from '../round';
 import { routeEndTime, utilityEvents } from '../sim';
 import { Sight3D } from '../sight3d';
 import { resolveTriggers } from '../sync';
-import { MapDef, Player, Team } from '../types';
+import { MapDef, Player } from '../types';
 import { fireExposures, resolveUtilityEvents } from '../utility';
 import {
   FlashBlind,
@@ -40,7 +41,6 @@ export interface RoundSimulationInput {
   demoDuration: number | null;
 }
 
-export const duelKey = (d: { ctId: string; tId: string; start: number }) => `${d.ctId}|${d.tId}|${d.start}`;
 
 /**
  * Koko kierroksen simulaatio: liipaisimet, kohtaamiset, kaksintaistelut ja
@@ -66,13 +66,17 @@ export function useRoundSimulation(input: RoundSimulationInput) {
   }, [basePlan, upp, demoDuration]);
 
   /**
-   * Kierros kaatumisineen: kohtaamiset → kaksintaistelut → kaatumiset, ja
-   * uudelleen kaatumiset huomioiden, kunnes ne vakiintuvat.
+   * Kierros vahinkoineen ja kaatumisineen: kohtaamiset → kaksintaistelut,
+   * HE ja tuli → HP → kaatumiset, ja uudelleen kaatumiset huomioiden,
+   * kunnes ne vakiintuvat (ks. round.ts).
    */
   const round = useMemo(
     () =>
-      resolveRound(players, upp, sim =>
-        showVision && mapVision ? contactIntervals(sim, map, mapVision.mask, duration, undefined, sight) : [],
+      resolveRound(
+        players,
+        upp,
+        sim => (showVision && mapVision ? contactIntervals(sim, map, mapVision.mask, duration, undefined, sight) : []),
+        sim => (mapVision ? environmentDamage(sim, map, mapVision.mask, resolveUtilityEvents(sim, upp), sight) : []),
       ),
     [players, upp, map, mapVision, duration, showVision, sight],
   );
@@ -148,28 +152,61 @@ export function useRoundSimulation(input: RoundSimulationInput) {
     return m;
   }, [duels]);
 
-  /** Laukaukset ja kaatuneet nykyhetkellä. */
+  /** Laukaukset nykyhetkellä. */
   const shotLines = useMemo(() => shotLinesAt(duels, simPlayers, time, upp), [duels, simPlayers, time, upp]);
-  const killed = useMemo(() => killedAt(duels, time), [duels, time]);
 
-  /** Tappomerkit aikajanalle. */
-  const kills = useMemo(
-    () =>
-      duels
-        .filter((d): d is DuelResult & { winner: Team; killTime: number } => !!d.winner && d.killTime !== null)
-        .map(d => ({
-          time: d.killTime,
-          team: d.winner,
-          label: `${d.winner === 'CT' ? d.ctName : d.tName} → ${d.winner === 'CT' ? d.tName : d.ctName} · ${describeDuel(d)}`,
-        })),
-    [duels],
+  /** Kaatuneet nykyhetkellä (laukaus, HE tai tuli). */
+  const killed = useMemo(
+    () => new Set([...round.deaths].filter(([, at]) => at <= time).map(([id]) => id)),
+    [round.deaths, time],
   );
+
+  /** Vahinkoa ottaneiden elossa olevien HP nykyhetkellä. */
+  const hp = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const p of simPlayers) {
+      const h = hpAt(round.damage, p.id, time);
+      if (h < MAX_HP && h > 0) out[p.id] = h;
+    }
+    return out;
+  }, [simPlayers, round.damage, time]);
+
+  /** Tappomerkit aikajanalle: tappajan joukkueen värillä. */
+  const kills = useMemo(() => {
+    const names = new Map(simPlayers.map(p => [p.id, p.name]));
+    return [...round.deathInfo].map(([id, d]) => ({
+      time: d.at,
+      team: d.blow.byTeam,
+      label: `${names.get(id) ?? id} kaatuu: ${describeBlow(d.blow)}`,
+    }));
+  }, [round.deathInfo, simPlayers]);
+
+  /** Pelaajakohtaiset vahingot listattaviksi (tulen tikit yhdistetty). */
+  const damageFor = useMemo(() => {
+    const cache = new Map<string, ReturnType<typeof damageSummary>>();
+    return (id: string) => {
+      let v = cache.get(id);
+      if (!v) cache.set(id, (v = damageSummary(round.damage, id)));
+      return v;
+    };
+  }, [round.damage]);
+
+  /** Loppukierroksen HP (kaatunut = 0). */
+  const finalHp = useMemo(() => {
+    const out = new Map<string, number>();
+    for (const p of simPlayers) out.set(p.id, hpAt(round.damage, p.id, Infinity));
+    return out;
+  }, [simPlayers, round.damage]);
 
   return {
     duration,
     plan,
     simPlayers,
     deaths: round.deaths,
+    deathInfo: round.deathInfo,
+    damageFor,
+    finalHp,
+    hp,
     contactIvs,
     contacts,
     utilities,
