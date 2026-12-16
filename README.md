@@ -25,8 +25,11 @@ Finnish.
   the nav mesh (barycentric interpolation, layer-aware lookup).
 - **Duel model:** seeded Monte Carlo per contact (reaction time, fire
   rate, armor penetration, headshots, range, spray and movement
-  inaccuracy); kills cut a player's other contacts, resolved to a fixed
-  point; shots rendered as tracers in 2D and 3D
+  inaccuracy, per-player skill and armor); shots rendered as tracers in
+  2D and 3D
+- **Round resolution:** deaths freeze the player, remove them from vision
+  and utility, and fire triggers waiting on them; the round is re-simulated
+  until deaths reach a fixed point (`src/round.ts`)
 - **3D line of sight:** contacts and flashes are ray-traced eye to eye
   through a custom BVH, against occluders inferred from the nav mesh
   (floors, walls gated by the radar mask, boxes, ledges) or optional real
@@ -120,9 +123,16 @@ simulointiin ylhäältä päin nähtävällä kartalla.
   tulinopeuden ja vahingon panssarin kanssa, pääosumat, etäisyyden,
   rekyylin ja sen, liikkuuko ampuja (juokseva ampuu epätarkasti). Laukaukset
   näkyvät luotiviivoina ja suuliekkeinä 2D- ja 3D-näkymässä, tapot ristinä
-  kartalla ja merkkinä aikajanalla. Kaatunut pelaaja ei ammu muissa
-  kohtaamisissa, mutta hänen reittinsä jatkuu kartalla. Aseiden arvot ovat
-  likiarvoja, ja malli on suunnittelun apu, ei tarkka pelisimulaatio
+  kartalla ja merkkinä aikajanalla. Aseiden arvot ovat likiarvoja, ja malli
+  on suunnittelun apu, ei tarkka pelisimulaatio
+- Kaatuminen muuttaa kierrosta: kaatunut pysähtyy kaatumiskohtaansa, ei enää
+  näe, näy eikä sokaistu, eikä heitä myöhempiä heittojaan. Häntä odottavat
+  liipaisimet laukeavat kaatumishetkellä (liipaisin näyttää varoituksen).
+  Koska kaatumiset muuttavat kohtaamisia ja kohtaamiset kaatumisia, kierros
+  lasketaan uudelleen, kunnes kaatumiset vakiintuvat
+- Pelaajakohtaiset kaksintaisteluasetukset: taitotaso (aloittelija,
+  tavallinen, taitava: tarkkuus ja reaktioaika) ja panssari (liivi ja kypärä,
+  pelkkä liivi, ei panssaria), esimerkiksi eco-kierroksen mallintamiseen
 - 3D-näkymä (prototyyppi, Three.js): tutkakuva lattiana, seinät nostettuna
   seinämaskista, pelaajat figuureina katsomissuunnan mukaan, savut, tulet,
   välähdykset ja lentävät kranaatit sekä näkölinjat. Kamerana vapaa kierto,
@@ -157,7 +167,7 @@ Vitest-testit kattavat aikataulutuksen ja katsomissuunnan (`src/sim.test.ts`),
 synkronointiliipaisimet ketjuineen ja kehineen (`src/sync.test.ts`),
 kumoamishistorian (`src/history.test.ts`), kartta-annotaatiot
 (`src/annotations.test.ts`) sekä sytyttimet, sokaisun ja molotovit
-(`src/utility.test.ts`) 3D-näkymän apufunktiot (`src/scene3d.test.ts`) nav-verkon korkeudet (`src/navHeight.test.ts`), säteenseuranta (`src/bvh.test.ts`), 3D-näkölinjat (`src/sight3d.test.ts`) nav-verkosta päätelty geometria (`src/navGeometry.test.ts`) ja kaksintaistelumalli (`src/duel.test.ts`)
+(`src/utility.test.ts`) 3D-näkymän apufunktiot (`src/scene3d.test.ts`) nav-verkon korkeudet (`src/navHeight.test.ts`), säteenseuranta (`src/bvh.test.ts`), 3D-näkölinjat (`src/sight3d.test.ts`) nav-verkosta päätelty geometria (`src/navGeometry.test.ts`) kaksintaistelumalli (`src/duel.test.ts`) ja kierroksen ratkaisu kaatumisineen (`src/round.test.ts`)
 sekä reitinhaun, näkölinjat, näkökartiot ja epäsymmetriset kohtaamiset
 (`src/pathfind.test.ts`).
 

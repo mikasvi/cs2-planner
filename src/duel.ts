@@ -1,5 +1,5 @@
 import { stateAt } from './sim';
-import { MoveModeId, Player, Team, WeaponId } from './types';
+import { ArmorLevel, MoveModeId, Player, SkillLevel, Team, WeaponId } from './types';
 import { ContactInterval } from './vision';
 
 /**
@@ -9,7 +9,8 @@ import { ContactInterval } from './vision';
  * (reaktioaika). Laukauksia tulee aseen tulinopeuden mukaan. Osuma riippuu
  * etäisyydestä, liikkeestä laukaushetkellä (juokseva pelaaja ampuu
  * epätarkasti) ja rekyylistä sarjassa. Osumasta osa menee päähän. Vahinko
- * lasketaan panssarin läpäisyn kanssa (molemmilla panssari ja kypärä).
+ * lasketaan kohteen panssarin mukaan (liivi ja kypärä, pelkkä liivi tai ei
+ * mitään). Pelaajan taitotaso muuttaa tarkkuutta ja reaktioaikaa.
  * Tulos arvioidaan toistamalla tilanne monta kertaa siemennetyllä
  * satunnaisluvulla, joten se on toistettava.
  *
@@ -51,6 +52,19 @@ export const WEAPON_STATS: Record<WeaponId, WeaponStats | null> = {
 
 /** Keskimääräinen reaktioaika näkemisestä ensimmäiseen laukaukseen (s). */
 export const REACTION_SEC = 0.25;
+
+/** Taitotasot: osumatodennäköisyyden kerroin ja keskimääräinen reaktioaika. */
+export const SKILLS: Record<SkillLevel, { label: string; hitMult: number; reactionSec: number }> = {
+  low: { label: 'Aloittelija', hitMult: 0.7, reactionSec: 0.33 },
+  avg: { label: 'Tavallinen', hitMult: 1, reactionSec: REACTION_SEC },
+  high: { label: 'Taitava', hitMult: 1.2, reactionSec: 0.2 },
+};
+
+export const ARMORS: Record<ArmorLevel, string> = {
+  full: 'Liivi + kypärä',
+  vest: 'Pelkkä liivi',
+  none: 'Ei panssaria',
+};
 /** Reaktioajan hajonta (s). */
 const REACTION_SD_SEC = 0.05;
 /** Toistojen määrä tulosta kohden. */
@@ -111,16 +125,19 @@ function hashString(s: string): number {
 }
 
 /** Osumatodennäköisyys yhdelle laukaukselle. */
-export function hitChance(w: WeaponStats, distUnits: number, move: MoveModeId | null, sprayIndex: number): number {
+export function hitChance(
+  w: WeaponStats, distUnits: number, move: MoveModeId | null, sprayIndex: number, skill: SkillLevel = 'avg',
+): number {
   const range = 1 / (1 + (distUnits / w.halfHitUnits) ** 2);
   const moveMult = move === 'run' ? w.runMult : move === 'walk' ? w.walkMult : 1; // kyykky = paikallaan
   const spray = Math.max(0.3, w.sprayDecay ** sprayIndex);
-  return Math.min(0.98, w.baseHit * range * moveMult * spray);
+  return Math.min(0.98, w.baseHit * range * moveMult * spray * SKILLS[skill].hitMult);
 }
 
-/** Osuman vahinko panssarin ja kypärän kanssa. */
-export function hitDamage(w: WeaponStats, head: boolean): number {
-  return w.damage * (head ? w.headMult : 1) * w.armorPen;
+/** Osuman vahinko kohteen panssarin mukaan (kypärä suojaa päätä, liivi vartaloa). */
+export function hitDamage(w: WeaponStats, head: boolean, armor: ArmorLevel = 'full'): number {
+  const protectedHit = head ? armor === 'full' : armor !== 'none';
+  return w.damage * (head ? w.headMult : 1) * (protectedHit ? w.armorPen : 1);
 }
 
 interface Shooter {
@@ -128,6 +145,12 @@ interface Shooter {
   team: Team;
   weapon: WeaponStats | null;
   seesAt: number | null;
+  skill: SkillLevel;
+  armor: ArmorLevel;
+}
+
+function shooter(p: Player, team: Team, seesAt: number | null): Shooter {
+  return { player: p, team, weapon: WEAPON_STATS[p.weapon], seesAt, skill: p.skill ?? 'avg', armor: p.armor ?? 'full' };
 }
 
 /** Yksi toisto: palauttaa voittajan, tappoajan ja laukaukset. */
@@ -144,7 +167,7 @@ function runTrial(
   const next: { s: Shooter; o: Shooter; t: number; spray: number; last: number }[] = [];
   for (const [s, o] of [[a, b], [b, a]] as const) {
     if (!s.weapon || s.seesAt === null) continue;
-    const t0 = s.seesAt + Math.max(0.12, REACTION_SEC + gauss() * REACTION_SD_SEC);
+    const t0 = s.seesAt + Math.max(0.12, SKILLS[s.skill].reactionSec + gauss() * REACTION_SD_SEC);
     if (t0 < iv.end) next.push({ s, o, t: t0, spray: 0, last: -Infinity });
   }
   while (next.length > 0) {
@@ -157,13 +180,13 @@ function runTrial(
     if (!ss || !os) break;
     const dist = Math.hypot(ss.x - os.x, ss.y - os.y) * upp;
     if (cur.t - cur.last >= SPRAY_RESET_SEC) cur.spray = 0;
-    const p = hitChance(w, dist, ss.move, cur.spray);
+    const p = hitChance(w, dist, ss.move, cur.spray, cur.s.skill);
     let hit: ShotHit = 'miss';
     let dmg = 0;
     if (rand() < p) {
       const head = rand() < w.headShare;
       hit = head ? 'head' : 'body';
-      dmg = hitDamage(w, head);
+      dmg = hitDamage(w, head, cur.o.armor);
     }
     shots.push({ t: cur.t, team: cur.s.team, shooterId: cur.s.player.id, targetId: cur.o.player.id, hit, damage: dmg });
     const target = cur.o.team;
@@ -178,8 +201,8 @@ function runTrial(
 
 /** Arvioi yhden kohtaamisen lopputuloksen. */
 export function simulateDuel(ct: Player, t: Player, iv: ContactInterval, upp: number, trials = TRIALS): DuelResult {
-  const A: Shooter = { player: ct, team: 'CT', weapon: WEAPON_STATS[ct.weapon], seesAt: iv.ctSeesAt };
-  const B: Shooter = { player: t, team: 'T', weapon: WEAPON_STATS[t.weapon], seesAt: iv.tSeesAt };
+  const A = shooter(ct, 'CT', iv.ctSeesAt);
+  const B = shooter(t, 'T', iv.tSeesAt);
   const rand = rng(hashString(`${ct.id}|${t.id}|${iv.start.toFixed(3)}`));
   const runs = Array.from({ length: trials }, () => runTrial(A, B, iv, upp, rand));
   const ctWins = runs.filter(r => r.winner === 'CT');

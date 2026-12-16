@@ -86,6 +86,8 @@ export function utilityEvents(p: Player, unitsPerPixel: number): UtilityEvent[] 
     const u = wp.utility;
     if (!u) return;
     const throwTime = schedule[i].arrive;
+    // kaatunut ei heitä
+    if (!aliveAt(p, throwTime)) return;
     const landTime = throwTime + throwFlightTime(wp, u, unitsPerPixel);
     events.push({
       type: u.type,
@@ -136,6 +138,11 @@ export function buildSchedule(p: Player, unitsPerPixel: number): ScheduleEntry[]
 }
 
 /** Aika, jolloin pelaaja on kulkenut koko reittinsä (odotukset mukaan lukien). */
+/** Onko pelaaja elossa hetkellä `time` (ks. Player.diesAt). */
+export function aliveAt(p: Player, time: number): boolean {
+  return p.diesAt === undefined || time < p.diesAt;
+}
+
 export function routeEndTime(p: Player, unitsPerPixel: number): number {
   if (p.waypoints.length === 0) return 0;
   const schedule = buildSchedule(p, unitsPerPixel);
@@ -216,6 +223,11 @@ export function stateAt(
   time: number,
   unitsPerPixel: number,
 ): PlayerState | null {
+  if (p.diesAt !== undefined && time > p.diesAt) {
+    // kaatunut pysyy kaatumiskohdassaan
+    const s = stateAt({ ...p, diesAt: undefined }, p.diesAt, unitsPerPixel);
+    return s && { ...s, move: null };
+  }
   const wps = p.waypoints;
   if (wps.length === 0) return null;
   const schedule = buildSchedule(p, unitsPerPixel);

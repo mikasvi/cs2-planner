@@ -98,7 +98,7 @@ function schedulePass(players: Player[], unitsPerPixel: number, ignored: Set<str
         triggers.set(key, { firesAt: null, departAt: result, issue: issue ?? CYCLE_ISSUE });
       } else {
         result = Math.max(arr, time + wp.wait);
-        triggers.set(key, { firesAt: time, departAt: result });
+        triggers.set(key, { firesAt: time, departAt: result, ...(issue ? { issue } : {}) });
       }
     }
 
@@ -118,13 +118,20 @@ function schedulePass(players: Player[], unitsPerPixel: number, ignored: Set<str
     if (!q) return { time: null, issue: 'Liipaisimen pelaajaa ei enää ole' };
     const wp = q.waypoints[t.wpIndex];
     if (!wp) return { time: null, issue: `${q.name}: liipaisimen pistettä ei enää ole` };
+    /** Kaatunut ei saavu eikä heitä: liipaisin laukeaa kaatumishetkellä (reagointi kaatumiseen). */
+    const unlessDead = (at: number, happens: number): { time: number; issue?: string } =>
+      q.diesAt !== undefined && happens > q.diesAt
+        ? { time: q.diesAt, issue: `${q.name} kaatuu ennen tätä (${q.diesAt.toFixed(1)} s) – liipaisin laukeaa kaatumishetkellä` }
+        : { time: at };
     if (t.kind === 'arrive') {
       if (q.id === ownerId) return { time: null, issue: 'Pelaaja ei voi odottaa omaa saapumistaan' };
-      return { time: arrive(q, t.wpIndex) };
+      const at = arrive(q, t.wpIndex);
+      return unlessDead(at, at);
     }
     if (!wp.utility) return { time: null, issue: `${q.name}: pisteestä ${t.wpIndex} ei lähde heittoa` };
     // heitto lähtee pisteelle saavuttaessa (ks. utilityEvents)
-    return { time: arrive(q, t.wpIndex) + throwFlightTime(wp, wp.utility, unitsPerPixel) };
+    const thrown = arrive(q, t.wpIndex);
+    return unlessDead(thrown + throwFlightTime(wp, wp.utility, unitsPerPixel), thrown);
   }
 
   // lasketaan kaikki pisteet, jotta kehät löytyvät

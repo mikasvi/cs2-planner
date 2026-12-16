@@ -26,6 +26,18 @@ describe('kaksintaistelumalli', () => {
     expect(hitDamage(WEAPON_STATS.awp!, false)).toBeGreaterThan(100); // AWP vartaloon
   });
 
+  it('panssari ja taitotaso vaikuttavat', () => {
+    const ak = WEAPON_STATS.ak!;
+    expect(hitDamage(WEAPON_STATS.m4!, true, 'vest')).toBeGreaterThan(100); // ilman kypärää M4 tappaa päähän
+    expect(hitDamage(ak, false, 'none')).toBe(36);
+    expect(hitChance(ak, 800, null, 0, 'high')).toBeGreaterThan(hitChance(ak, 800, null, 0, 'low'));
+    // sama ajoitus: taitava voittaa aloittelijan
+    const pro = { ...standing('CT1', 'CT', 0), skill: 'high' as const };
+    const rookie = { ...standing('T1', 'T', 100), skill: 'low' as const };
+    const d = simulateDuel(pro, rookie, contact(0.1, 0.1), UPP);
+    expect(d.pCt).toBeGreaterThan(d.pT);
+  });
+
   it('osumatodennäköisyys laskee etäisyyden, juoksun ja sarjan myötä', () => {
     const ak = WEAPON_STATS.ak!;
     expect(hitChance(ak, 500, null, 0)).toBeGreaterThan(hitChance(ak, 2500, null, 0));

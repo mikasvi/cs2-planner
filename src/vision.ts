@@ -1,4 +1,4 @@
-import { FOV_DEGREES, UTILITIES, stateAt, utilityEvents } from './sim';
+import { FOV_DEGREES, UTILITIES, aliveAt, stateAt, utilityEvents } from './sim';
 import type { Sight3D } from './sight3d';
 import { MapDef, Player, Team } from './types';
 import { ResolvedUtility, resolveUtilityEvents } from './utility';
@@ -146,6 +146,7 @@ export function fovConesAt(
   const smokes = activeSmokesAt(players, time, map);
   const out: FovCone[] = [];
   for (const p of players) {
+    if (!aliveAt(p, time)) continue;
     const s = stateAt(p, time, map.unitsPerPixel);
     if (!s) continue;
     out.push({
@@ -277,6 +278,7 @@ export function flashBlinds(
       .filter(e => t >= e.landTime && t < e.endTime)
       .map(e => ({ x: e.to.x, y: e.to.y, r: smokeR }));
     for (const p of players) {
+      if (!aliveAt(p, t)) continue;
       const s = stateAt(p, t, map.unitsPerPixel);
       if (!s) continue;
       if (sight) {
@@ -349,10 +351,10 @@ export function contactsAt(
   const blinds = flashBlinds(players, map, mask, undefined, sight);
   const out: Contact[] = [];
   for (const c of cts) {
-    const sc = stateAt(c, time, map.unitsPerPixel);
+    const sc = aliveAt(c, time) ? stateAt(c, time, map.unitsPerPixel) : null;
     if (!sc) continue;
     for (const t of ts) {
-      const st = stateAt(t, time, map.unitsPerPixel);
+      const st = aliveAt(t, time) ? stateAt(t, time, map.unitsPerPixel) : null;
       if (!st) continue;
       if (playersSeeEachOther(map, mask, sight, c, sc, t, st, time, smokes)) {
         out.push({
@@ -428,7 +430,7 @@ export function contactIntervals(
         const sc = stateAt(c, time, map.unitsPerPixel);
         const st = stateAt(t, time, map.unitsPerPixel);
         const los =
-          !!sc && !!st &&
+          !!sc && !!st && aliveAt(c, time) && aliveAt(t, time) &&
           playersSeeEachOther(map, mask, sight, c, sc, t, st, time, smokesAt(time));
         return {
           los,

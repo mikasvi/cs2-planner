@@ -10,7 +10,8 @@ const KEY = 'cs2planner:projects';
 export function normalizeProject(p: Project): Project {
   return {
     ...p,
-    players: p.players.map(pl => ({
+    // diesAt on simulaation tulos, ei suunnitelmaa: ei tuoda tiedostosta
+    players: p.players.map(({ diesAt: _dies, ...pl }) => ({
       ...pl,
       weapon: pl.weapon ?? (pl.team === 'CT' ? 'm4' : 'ak'),
       waypoints: pl.waypoints.map(wp => ({ ...wp, wait: wp.wait ?? 0, move: wp.move ?? 'run' })),

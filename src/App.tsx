@@ -21,7 +21,7 @@ import { resolveTriggers, triggerKey } from './sync';
 import { CommitOptions, Updater, useHistory } from './history';
 import { ANNOTATION_COLORS, ANNOTATION_TOOLS, translateAnnotation } from './annotations';
 import { ResolvedUtility, fireExposures, resolveUtilityEvents } from './utility';
-import { Annotation, AnnotationKind, Mode, MoveModeId, Player, SyncTrigger, Team, UtilityThrow, UtilityType, WeaponId } from './types';
+import { Annotation, AnnotationKind, ArmorLevel, Mode, MoveModeId, Player, SkillLevel, SyncTrigger, Team, UtilityThrow, UtilityType, WeaponId } from './types';
 import {
   FlashBlind,
   blindRemaining,
@@ -46,7 +46,8 @@ import {
 } from './pathfind';
 import { NavGraph, areaAt, buildNavGraph, navDistanceField, navPathPoints } from './nav';
 import { buildBvh } from './bvh';
-import { describeDuel, duelsFor, killedAt, shotLinesAt } from './duel';
+import { ARMORS, SKILLS, describeDuel, killedAt, shotLinesAt } from './duel';
+import { resolveRound } from './round';
 import { buildNavGeometry } from './navGeometry';
 import { buildNavHeightIndex } from './navHeight';
 import { createSight3D, loadTriangles } from './sight3d';
@@ -230,13 +231,12 @@ export default function App() {
    * Synkronointiliipaisimet ratkaistuina: simulaatio käyttää näitä pelaajia
    * (odotukset = todellinen seisonta-aika), muokkaus alkuperäisiä.
    */
-  const plan = useMemo(() => resolveTriggers(players, map.unitsPerPixel), [players, map]);
-  const simPlayers = plan.players;
-  const simSelected = simPlayers.find(p => p.id === selectedId) ?? null;
+  const basePlan = useMemo(() => resolveTriggers(players, map.unitsPerPixel), [players, map]);
 
+  /** Kierroksen pituus ilman kaatumisia (kaatumiset vain lyhentävät). */
   const duration = useMemo(() => {
     let end = ROUND_TIME;
-    for (const p of simPlayers) {
+    for (const p of basePlan.players) {
       end = Math.max(end, routeEndTime(p, map.unitsPerPixel));
       for (const ev of utilityEvents(p, map.unitsPerPixel)) {
         end = Math.max(end, ev.endTime);
@@ -244,7 +244,22 @@ export default function App() {
     }
     if (demo && demo.mapId === mapId) end = Math.max(end, demo.duration);
     return end;
-  }, [simPlayers, map, demo, mapId]);
+  }, [basePlan, map, demo, mapId]);
+
+  /**
+   * Kierros kaatumisineen: kohtaamiset → kaksintaistelut → kaatumiset, ja
+   * uudelleen kaatumiset huomioiden, kunnes ne vakiintuvat (ks. round.ts).
+   */
+  const round = useMemo(
+    () =>
+      resolveRound(players, map.unitsPerPixel, sim =>
+        showVision && mapVision ? contactIntervals(sim, map, mapVision.mask, duration, undefined, sight) : [],
+      ),
+    [players, map, mapVision, duration, showVision, sight],
+  );
+  const plan = round.plan;
+  const simPlayers = plan.players;
+  const simSelected = simPlayers.find(p => p.id === selectedId) ?? null;
 
   /** Demopelaajat nykyhetkellä (piirretään kartalle, jos demo koskee tätä karttaa). */
   const demoPlayers = useMemo(() => {
@@ -319,13 +334,10 @@ export default function App() {
   }, [simPlayers, time, map, mapVision, showFov, aimPreview, blinded]);
 
   /** Kohtaamisvälit koko kierrokselle (aikajana + lista). */
-  const contactIvs = useMemo(() => {
-    if (!showVision || !mapVision) return [];
-    return contactIntervals(simPlayers, map, mapVision.mask, duration, undefined, sight);
-  }, [simPlayers, map, mapVision, duration, showVision, sight]);
+  const contactIvs = round.intervals;
 
   /** Kaksintaistelut kohtaamisittain (sama järjestys kuin kohtaamisvälit). */
-  const duels = useMemo(() => duelsFor(simPlayers, contactIvs, map.unitsPerPixel), [simPlayers, contactIvs, map]);
+  const duels = round.duels;
   const duelByContact = useMemo(() => {
     const m = new Map<string, (typeof duels)[number]>();
     for (const d of duels) m.set(`${d.ctId}|${d.tId}|${d.start}`, d);
@@ -861,6 +873,20 @@ export default function App() {
     setPlayers(ps => ps.map(p => (p.id === selectedId ? { ...p, weapon } : p)));
   }
 
+  /** Kaksintaistelun asetukset; oletusarvoja ei tallenneta. */
+  function setDuelSetting(patch: { skill?: SkillLevel; armor?: ArmorLevel }) {
+    if (!selectedId) return;
+    setPlayers(ps =>
+      ps.map(p => {
+        if (p.id !== selectedId) return p;
+        const next = { ...p, ...patch };
+        if (next.skill === 'avg') delete next.skill;
+        if (next.armor === 'full') delete next.armor;
+        return next;
+      }),
+    );
+  }
+
   function removePlayer(id: string) {
     setPlayers(ps => ps.filter(p => p.id !== id));
     if (selectedId === id) {
@@ -1302,6 +1328,43 @@ export default function App() {
                   ))}
                 </select>
               </label>
+              <div className="duel-settings">
+                <label className="weapon-row" title="Tarkkuus ja reaktioaika kaksintaisteluissa">
+                  Taito{' '}
+                  <select
+                    value={selected.skill ?? 'avg'}
+                    onChange={e => setDuelSetting({ skill: e.target.value as SkillLevel })}
+                  >
+                    {(Object.keys(SKILLS) as SkillLevel[]).map(k => (
+                      <option key={k} value={k}>
+                        {SKILLS[k].label} ({Math.round(SKILLS[k].reactionSec * 1000)} ms)
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="weapon-row" title="Kypärä suojaa päätä, liivi vartaloa">
+                  Panssari{' '}
+                  <select
+                    value={selected.armor ?? 'full'}
+                    onChange={e => setDuelSetting({ armor: e.target.value as ArmorLevel })}
+                  >
+                    {(Object.keys(ARMORS) as ArmorLevel[]).map(k => (
+                      <option key={k} value={k}>
+                        {ARMORS[k]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {(() => {
+                const dies = round.deaths.get(selected.id);
+                return dies !== undefined ? (
+                  <p className="hint death-note">
+                    Kaatuu arviolta {dies.toFixed(2)} s kohdalla: pysähtyy, ei enää näe eikä näy, eikä
+                    heitä myöhempiä heittoja.
+                  </p>
+                ) : null;
+              })()}
               <div className="btn-row">
                 <button
                   className={`btn ${mode.kind === 'route' ? 'active' : ''}`}

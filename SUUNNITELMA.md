@@ -132,8 +132,9 @@ Kun tämä toimii luotettavasti, uudet ominaisuudet on helpompi lisätä.
 - [x] **v0.28:** 3D vaihe 4 – kaksintaistelumalli (reaktioaika, tulinopeus,
       panssari, pääosumat, etäisyys, rekyyli, liike) ja laukaukset 2D/3D:ssä;
       kaatunut ei ammu muissa kohtaamisissa
-- [ ] Kaatunut pelaaja pysähtyy kartalla (simulaatio katkeaa kuolemaan)
-- [ ] Kaksintaistelun asetukset (reaktioaika, tarkkuus, panssari) käyttöliittymään
+- [x] **v0.29:** kaatunut pysähtyy, ei näe, näy eikä heitä; liipaisimet
+      laukeavat kaatumiseen; kierros ratkaistaan kiintopisteeseen;
+      pelaajakohtainen taitotaso ja panssari
 - [ ] HE:n vahinko etäisyyden ja panssarin mukaan
 - [ ] Yhteistyötila (usea käyttäjä suunnittelee samanaikaisesti; vaatii
       backendin)

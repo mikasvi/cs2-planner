@@ -67,7 +67,20 @@ export interface Player {
   /** Kädessä oleva ase määrää maksiminopeuden. */
   weapon: WeaponId;
   waypoints: Waypoint[];
+  /** Taitotaso kaksintaisteluissa (tarkkuus ja reaktioaika); puuttuu = tavallinen. */
+  skill?: SkillLevel;
+  /** Panssari kaksintaisteluissa; puuttuu = liivi ja kypärä. */
+  armor?: ArmorLevel;
+  /**
+   * Simulaation laskema kaatumishetki (s). Ei tallenneta: kierroksen
+   * ratkaisu asettaa sen simuloitaville kopioille. Kaatunut pysähtyy
+   * paikalleen eikä enää näe, näy, sokaistu eikä heitä.
+   */
+  diesAt?: number;
 }
+
+export type SkillLevel = 'low' | 'avg' | 'high';
+export type ArmorLevel = 'full' | 'vest' | 'none';
 
 export type AnnotationKind = 'text' | 'arrow' | 'circle' | 'pen';
 

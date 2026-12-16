@@ -631,3 +631,16 @@ select {
   pointer-events: auto;
   text-shadow: 0 0 3px #0d0f14;
 }
+
+.duel-settings .weapon-row > span,
+.weapon-row {
+  min-width: 0;
+}
+
+.duel-settings .weapon-row select {
+  min-width: 0;
+}
+
+.death-note {
+  color: #ff8a8a;
+}
