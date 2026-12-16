@@ -194,10 +194,12 @@ komennolla `npm run build`.
 npm test
 ```
 
-89 Vitest-testiä kattavat muun muassa:
+98 Vitest-testiä kattavat muun muassa:
 
 - aikataulutuksen, katsomissuunnan ja liipaisimet (`sim`, `sync`)
 - reitinhaun, näkölinjat, näkökartiot ja kohtaamiset (`pathfind`)
+- suunnitelman muokkaukset ja automaattisen reitti- ja heittosuunnittelun
+  (`playerEdits`, `autoPlan`)
 - heitot, sokaisun ja molotovit (`utility`)
 - nav-verkon korkeudet, nav-verkosta päätellyn geometrian, säteenseurannan
   ja 3D-näkölinjat (`navHeight`, `navGeometry`, `bvh`, `sight3d`, `scene3d`)
@@ -208,8 +210,13 @@ npm test
 
 | Tiedosto | Tehtävä |
 | --- | --- |
-| `src/App.tsx` | Sovelluksen tila, sivupalkki ja laskennan kytkentä |
-| `src/components/` | 2D-kartta (`MapCanvas`), 3D-näkymä (`Map3D`), aikajana ja liipaisineditori |
+| `src/App.tsx` | Sovelluksen tila, muokkaustoiminnot ja näkymien kokoaminen |
+| `src/hooks/useMapData.ts` | Kartan aineistot: tutkakuva, nav-verkko, geometria ja hakurakenteet |
+| `src/hooks/useRoundSimulation.ts` | Kierroksen simulaatio ja siitä johdetut näkymät nykyhetkellä |
+| `src/components/` | 2D-kartta (`MapCanvas`), 3D-näkymä (`Map3D`), aikajana, yläpalkki ja liipaisineditori |
+| `src/components/sidebar/` | Sivupalkin osiot: kartta, pelaajat, merkinnät, reitti, flashit ja kohtaamiset |
+| `src/playerEdits.ts` | Suunnitelman muokkaukset puhtaina funktioina |
+| `src/autoPlan.ts` | Automaattinen reitti ja "nopein reitti + heitto" |
 | `src/sim.ts`, `src/sync.ts` | Liike, aikataulu, heittojen ajoitus ja liipaisimet |
 | `src/pathfind.ts`, `src/nav.ts` | Reitinhaku seinämaskilla ja nav-verkolla |
 | `src/utility.ts`, `src/bounce.ts` | Heittojen säännöt ja kimmoheiton fysiikka |
