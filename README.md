@@ -4,150 +4,149 @@
 
 ## In short (English)
 
-A browser-based 2D tool for planning and simulating Counter-Strike 2 rounds:
-place players on a map, give them routes and grenade throws, and play the round
-back on a timeline. The user interface and the rest of this document are in
-Finnish.
+A browser-based tool for planning and simulating Counter-Strike 2 rounds.
+Place players on a map, give them routes, grenade throws and sync triggers,
+and play the round back on a timeline in 2D or 3D. The app estimates who
+spots whom first, who wins each duel and how deaths change the rest of the
+round. The user interface and the rest of this document are in Finnish.
 
-- **Stack:** React 18, TypeScript, HTML5 Canvas, Vite, Vitest; Python scripts
-  for converting navigation meshes and match demos
-- **Pathfinding:** A* and Dijkstra over a wall mask derived from the radar
-  image, or over the game's navigation mesh
-- **Simulation:** movement timing per weapon and stance, a 2D grenade bounce
-  model, line-of-sight analysis with smoke occlusion, per-player field of
-  view, and sync triggers (wait until a teammate arrives or a smoke lands)
+- **Stack:** React 18, TypeScript, HTML5 Canvas, Three.js, Vite, Vitest;
+  Python scripts for converting navigation meshes, map geometry and match
+  demos
+- **Pathfinding:** A* and Dijkstra over the game's navigation mesh (boxes,
+  stairs, jumps), or over a wall mask derived from the radar image
+- **Simulation:** movement timing per weapon and stance, a 2D grenade
+  bounce model, per-player field of view, and sync triggers (wait until a
+  teammate arrives, a smoke lands or the clock hits a time)
 - **Utility model:** grenade fuses and airbursts, flash blindness by view
-  angle, distance and occlusion (affects who spots whom first), smokes
-  extinguishing molotovs, warnings for routes through fire
-- **3D view (prototype):** Three.js scene with extruded walls, player
-  figures, volumetric smokes, fire and flashes; orbit, follow and
-  first-person camera. Floor heights, stairs and stacked levels come from
-  the nav mesh (barycentric interpolation, layer-aware lookup).
-- **Duel model:** seeded Monte Carlo per contact (reaction time, fire
-  rate, armor penetration, headshots, range, spray and movement
-  inaccuracy, per-player skill and armor); shots rendered as tracers in
-  2D and 3D
-- **Round resolution:** deaths freeze the player, remove them from vision
-  and utility, and fire triggers waiting on them; the round is re-simulated
-  until deaths reach a fixed point (`src/round.ts`)
+  angle, distance and occlusion, smokes extinguishing molotovs, warnings
+  for routes through fire
 - **3D line of sight:** contacts and flashes are ray-traced eye to eye
-  through a custom BVH, against occluders inferred from the nav mesh
-  (floors, walls gated by the radar mask, boxes, ledges) or optional real
-  map collision geometry Loaded lazily as a separate bundle
-- **Editing:** undo/redo, zoom and pan, map annotations (text, arrows,
-  areas, freehand) with optional visibility time windows
-- **How it was made:** a personal project, developed with Claude Code as an AI
-  coding assistant. I chose the features and directed the work iteratively.
-- **Limitations:** the model is two-dimensional and ignores height differences
+  through a custom BVH. Occluders are inferred from the nav mesh (floors,
+  walls gated by the radar mask, boxes, ledges), or come from the real map
+  collision geometry when it has been extracted
+- **Duel model:** seeded Monte Carlo per contact (reaction time, fire rate,
+  armor, headshots, range, spray and movement inaccuracy, per-player skill)
+- **Round resolution:** a death freezes the player, removes them from
+  vision and utility and fires triggers waiting on them. The round is
+  re-simulated until deaths reach a fixed point
+- **3D view:** Three.js scene with nav-mesh floor heights, player figures,
+  smokes, fire, flashes and shot tracers; orbit, follow and first-person
+  cameras. Loaded lazily as a separate bundle
+- **Editing:** undo/redo, zoom and pan, map annotations with optional
+  visibility time windows, projects in localStorage and as JSON files
+- **How it was made:** a personal project, developed with Claude Code as an
+  AI coding assistant. I chose the features and directed the work
+  iteratively.
+- **Limitations:** an estimate, not a game simulation. Weapon values are
+  approximations, the default 3D occluders are inferred rather than real
+  geometry, and grenades bounce in 2D
 
 Radar images are not included in the repository. After `npm install`, run
 `npm run maps` to download them, then `npm run dev`.
 
 ## Yleiskuvaus
 
-Selainpohjainen 2D-työkalu Counter-Strike 2 -kierrosten suunnitteluun ja
-simulointiin ylhäältä päin nähtävällä kartalla.
+Selainpohjainen työkalu Counter-Strike 2 -kierrosten suunnitteluun ja
+simulointiin. Pelaajille piirretään reitit, heitot ja lähtöehdot, ja kierros
+toistetaan aikajanalla ylhäältä 2D-kartalla tai 3D-näkymässä. Sovellus
+arvioi, kuka näkee kenet ensin, kuka voittaa kunkin kaksintaistelun ja miten
+kaatumiset muuttavat loppukierrosta.
 
-## Ominaisuudet (v0.2)
+Versio 0.29. Kehityksen vaiheet ja jatkoideat ovat tiedostossa
+[SUUNNITELMA.md](SUUNNITELMA.md).
 
-- Seitsemän karttaa oikeilla pelistä puretuilla tutkakuvilla: Mirage, Dust2,
-  Inferno, Ancient, Anubis, Nuke ja Cache (CS2-versio). Nuke on valittavissa
-  erikseen ylä- ja alakertana, koska sovellus ei mallinna korkeuseroja
-- CT- ja T-pelaajien lisääminen kartalle
-- Reittien piirtäminen pelaajille klikkaamalla
-- Todelliset CS2-liikkumisnopeudet: pelaajan ase (veitsi 250 u/s … AWP 200 u/s)
-  ja liikkumistapa reittiväleittäin (juoksu / kävely 52 % / kyykky 34 %)
-- Odotusaika (pysähdys) mille tahansa reittipisteelle
-- Juoksuäänen kuuluvuussäde (~1100 yksikköä) pelaajan ympärillä; näkyy vain
-  kun pelaaja juoksee, sillä kävely ja kyykky ovat äänettömiä
-- Utility-heitot reittipisteistä: savu (144 u, 20 s), molotov (7 s), flash ja
-  HE. Heitto lähtee kun pelaaja saapuu pisteelle; simulaatio näyttää kranaatin
-  lennon ja vaikutusalueen oikealla ajoituksella
-- Kimmoheitto: 2D-fysiikkamalli, jossa kranaatti kimpoaa seinistä. Klikkaus
-  antaa heittosuunnan, ja rata simuloidaan seinämaskia vasten (kimmoisuus,
-  kitka, sytytysajat). Voima valittavissa (täysi/keski/pehmeä)
-- Kohtaamis- ja näkyvyysanalyysi: punaiset näkölinjat CT–T-parien välillä,
-  kohtaamisvälit aikajanassa ja klikattava kohtaamislista. Näkyvyys lasketaan
-  tutkakuvasta johdetulla seinämaskilla, ja aktiiviset savut katkaisevat linjan
-- Demojen tuonti: oikean CS2-ottelun pelaajaliikkeet kartalle. Demo jäsennetään
-  erillisellä työkalulla (`tools/dem2json.py`) JSONiksi, jonka sovellus lukee ja
-  toistaa aikajanalla oikeilla koordinaateilla
-- Reittien automaattilaskenta: "Laske reitti" laskee kävelykelpoisen reitin
-  viimeisestä pisteestä klikattuun kohtaan seiniä kiertäen
-- Navigointiverkko: kartoille, joille on tuotu CS2:n oma nav-verkko
-  (`public/navs/`, mukana Mirage/Dust2/Inferno/Ancient/Anubis), reititys
-  huomioi laatikot, portaat ja hypyt – reitit kulkevat vain sieltä, missä
-  pelissä oikeasti pääsee, ja hypyille annetaan aikasakko reittivalinnassa
-- "Nopein reitti + heitto" (oletusheittotapa): klikkaa vain kohde, niin sovellus
-  etsii koko kartalta aikaisimman heittopaikan (Dijkstra-etäisyyskenttä) – myös
-  suoralta reitiltä poikkeavan sivuaskeleen päästä, jos heittolinja aukeaa sieltä
-  aikaisemmin. Heittää nykypaikalta jos yltää (suora tai seinän ohi kimpoava),
-  muuten juoksee juuri sen verran, että heitto kantaa. Yhdellä klikkauksella
-  syntyy koko ajoitussimulaatio
-- Reittipisteiden raahaus: tartu pisteeseen hiirellä ja vedä se uuteen paikkaan
-  (mahdollinen heitto siirtyy pisteen mukana)
-- Näkökentät (FOV): jokaisella pelaajalla on katsomissuunta ja ~106°:n
-  näkökartio (CS2:n vaaka-FOV 16:9-näytöllä), jonka seinät ja savut
-  katkaisevat. Liikkuessa pelaaja katsoo kulkusuuntaan; pisteessä seistessä
-  suunnan voi kääntää raahaamalla valitun pisteen kahvaa (esim. kulman pito)
-- Epäsymmetrinen kohtaamisanalyysi: jokaisesta kohtaamisesta kerrotaan, kumpi
-  sai toisen näkökenttäänsä ensin ja kuinka paljon aikaisemmin (siirtymähetket
-  tarkennetaan ~1 ms:n tarkkuuteen). Kartalla näkölinja on punainen, kun
-  pelaajat näkevät toisensa, joukkueen värinen nuoli, kun vain toinen näkee,
-  ja harmaa katkoviiva, kun kumpikaan ei katso toista kohti. Aikajanan
-  merkit värittyvät ensin nähneen joukkueen mukaan
-- Synkronointiliipaisimet: reittipisteestä voi lähteä vasta, kun toinen
-  pelaaja saapuu pisteeseensä, heitto (esim. savu) laskeutuu tai kello on
-  tietty aika, valinnaisella reaktioviiveellä. Liipaisimet ketjuuntuvat
-  (C odottaa B:tä, joka odottaa A:ta); toisiaan odottavat liipaisimet
-  (kehä) tunnistetaan ja ohitetaan varoituksen kera. Kartalla violetti
-  katkoviiva näyttää, mitä pelaaja odottaa
-- Aikajana: toisto, pysäytys, kelaus ja toistonopeus (0.5×–4×)
-- Kumoa / tee uudelleen (Ctrl+Z / Ctrl+Y tai yläpalkin ↶ ↷) kaikille
-  pelaaja- ja reittimuutoksille, 200 askelta; saman kentän peräkkäinen
-  kirjoittaminen on yksi askel
-- Zoom (100–800 %) ja panorointi: hiiren rulla zoomaa kursorin kohtaan,
-  karttaa raahataan tyhjästä kohdasta tai hiiren keskinäppäimellä;
-  näppäimet + / − / 0 ja kartan kulman napit
-- Utilityjen realismi:
+## Ominaisuudet
+
+### Kartat ja pelaajat
+
+- Seitsemän karttaa pelistä puretuilla tutkakuvilla: Mirage, Dust2, Inferno,
+  Ancient, Anubis, Nuke ja Cache. Nuke on valittavissa erikseen ylä- ja
+  alakertana, koska sille ei ole nav-verkkoa eikä kerroksia voi erottaa
+- CT- ja T-pelaajat, joilla on ase, taitotaso ja panssari
+- Todelliset CS2-liikkumisnopeudet: ase (veitsi 250 u/s … AWP 200 u/s) ja
+  liikkumistapa reittiväleittäin (juoksu, kävely 52 %, kyykky 34 %)
+- Juoksuäänen kuuluvuussäde (~1100 yksikköä); kävely ja kyykky ovat
+  äänettömiä
+
+### Reitit ja ajoitus
+
+- Reitit piirretään klikkaamalla, ja pisteitä voi raahata
+- **Laske reitti** hakee kävelykelpoisen reitin klikattuun kohtaan. Mirage,
+  Dust2, Inferno, Ancient ja Anubis käyttävät CS2:n omaa navigointiverkkoa,
+  joka tuntee laatikot, portaat ja hypyt. Muilla kartoilla haku tehdään
+  tutkakuvan seinämaskilla
+- Odotusaika ja katsomissuunta jokaiselle reittipisteelle (esim. kulman pito)
+- **Synkronointiliipaisimet:** pisteestä lähdetään vasta, kun toinen pelaaja
+  saapuu pisteeseensä, heitto laskeutuu tai kello on tietty aika,
+  valinnaisella reaktioviiveellä. Liipaisimet ketjuuntuvat, ja toisiaan
+  odottavat liipaisimet (kehä) ohitetaan varoituksen kera
+- Aikajana: toisto, kelaus ja toistonopeus 0.5×–4×. Kierros kestää
+  vähintään 115 s
+
+### Heitot
+
+- Savu (144 u, 20 s), molotov (7 s), flash ja HE heitettyinä reittipisteistä
+- **Nopein reitti + heitto:** klikkaa vain kohde, niin sovellus etsii koko
+  kartalta aikaisimman paikan, josta heitto ylettyy, ja reitittää pelaajan
+  sinne
+- **Kimmoheitto:** 2D-fysiikkamalli, jossa kranaatti kimpoaa seinistä
+- Realistiset säännöt:
   - flash ja HE räjähtävät 1,6 s:n sytyttimellä, tarvittaessa ilmassa
-  - flashin sokaisu riippuu katsesuunnasta, etäisyydestä ja näköyhteydestä
-    (seinä tai savu suojaa; ohuen seinän yllä räjähtävä flash näkyy sen yli).
-    Sokaistu pelaaja ei havaitse vastustajaa kohtaamisanalyysissä, ja
-    Flashit-lista kertoo, ketkä kukin flash sokaisi – myös omat pelaajat
-  - molotov sammuu savuun, savuun heitetty molotov ei syty, ja yli 2 s
-    lentävä molotov räjähtää ilmassa ilman tulta
+  - flashin sokaisu riippuu katsesuunnasta, etäisyydestä ja näköyhteydestä,
+    ja sokaistu pelaaja ei havaitse vastustajaa
+  - molotov sammuu savuun, eikä savuun heitetty molotov syty
   - varoitus, jos reitti kulkee palavan molotovin läpi
-- Kaksintaistelumalli: jokaiselle kohtaamiselle arvioitu voittaja,
-  voittotodennäköisyys ja tappoaika. Malli huomioi reaktioajan, aseen
-  tulinopeuden ja vahingon panssarin kanssa, pääosumat, etäisyyden,
-  rekyylin ja sen, liikkuuko ampuja (juokseva ampuu epätarkasti). Laukaukset
-  näkyvät luotiviivoina ja suuliekkeinä 2D- ja 3D-näkymässä, tapot ristinä
-  kartalla ja merkkinä aikajanalla. Aseiden arvot ovat likiarvoja, ja malli
-  on suunnittelun apu, ei tarkka pelisimulaatio
-- Kaatuminen muuttaa kierrosta: kaatunut pysähtyy kaatumiskohtaansa, ei enää
-  näe, näy eikä sokaistu, eikä heitä myöhempiä heittojaan. Häntä odottavat
-  liipaisimet laukeavat kaatumishetkellä (liipaisin näyttää varoituksen).
-  Koska kaatumiset muuttavat kohtaamisia ja kohtaamiset kaatumisia, kierros
-  lasketaan uudelleen, kunnes kaatumiset vakiintuvat
-- Pelaajakohtaiset kaksintaisteluasetukset: taitotaso (aloittelija,
-  tavallinen, taitava: tarkkuus ja reaktioaika) ja panssari (liivi ja kypärä,
-  pelkkä liivi, ei panssaria), esimerkiksi eco-kierroksen mallintamiseen
-- 3D-näkymä (prototyyppi, Three.js): tutkakuva lattiana, seinät nostettuna
-  seinämaskista, pelaajat figuureina katsomissuunnan mukaan, savut, tulet,
-  välähdykset ja lentävät kranaatit sekä näkölinjat. Kamerana vapaa kierto,
-  valitun pelaajan seuraaminen tai **pelaajan silmin** (CS2:n näkökenttä).
-  Korkeudet tulevat nav-verkosta: lattiat ja portaat ovat oikeilla
-  korkeuksillaan, pelaajat nousevat portaita reittiään pitkin, eivätkä
-  päällekkäiset kerrokset (silta ja alikulku) sekoitu. Seinät ja näkölinjat
-  ovat vielä tutkakuvasta johdettuja, ja muokkaus tehdään 2D-näkymässä
-- Kartta-annotaatiot: teksti, nuoli, alue (ympyrä) ja vapaa kynäviiva
-  kuudella värillä. Merkinnän voi siirtää raahaamalla, poistaa Deletellä ja
-  rajata näkymään vain tiettynä aikavälinä (esim. "savu tähän" 10–20 s).
-  Merkinnät tallentuvat projektiin ja kuuluvat kumoamishistoriaan
-- Projektien tallennus selaimen localStorageen sekä vienti/tuonti JSON-tiedostoina
+
+### Näkyvyys ja kohtaamiset
+
+- Jokaisella pelaajalla on ~106°:n näkökenttä (CS2:n vaaka-FOV 16:9-näytöllä)
+- Kohtaamisanalyysi kertoo, kumpi sai toisen näkökenttäänsä ensin ja kuinka
+  paljon aikaisemmin. Kohtaamiset näkyvät kartalla, aikajanalla ja listana
+- **3D-näkölinjat:** näkölinjat ja flashien sokaisut lasketaan silmästä
+  silmään säteenseurannalla. Korkeuserot, laatikot ja reunukset vaikuttavat
+  siihen, kuka näkee kenet. Esteet päätellään nav-verkosta, tai käytetään
+  oikeaa karttageometriaa, jos se on haettu (ks. alla). Savut katkaisevat
+  näkölinjan
+
+### Kaksintaistelut ja kaatumiset
+
+- Jokaiselle kohtaamiselle arvioidaan voittaja, voittotodennäköisyys ja
+  tappoaika. Malli huomioi reaktioajan, aseen tulinopeuden, vahingon
+  panssarin läpi, pääosumat, etäisyyden, rekyylin ja liikkeen (juokseva
+  ampuu epätarkasti). Kukin kohtaaminen toistetaan 400 kertaa kiinteällä
+  siemenellä, joten tulos on aina sama samoilla lähtötiedoilla
+- Pelaajakohtaiset asetukset: taitotaso (aloittelija, tavallinen, taitava)
+  ja panssari (liivi ja kypärä, pelkkä liivi, ei panssaria), esimerkiksi
+  eco-kierroksen mallintamiseen
+- Laukaukset näkyvät luotiviivoina ja suuliekkeinä, tapot ristinä kartalla
+  ja merkkinä aikajanalla
+- Kaatunut pelaaja pysähtyy, ei enää näe, näy eikä sokaistu, eikä heitä
+  myöhempiä heittojaan. Häntä odottavat liipaisimet laukeavat
+  kaatumishetkellä. Koska kaatumiset muuttavat kohtaamisia ja kohtaamiset
+  kaatumisia, kierros lasketaan uudelleen, kunnes kaatumiset vakiintuvat
+
+### 3D-näkymä
+
+- Lattiat ja portaat oikeilla korkeuksillaan nav-verkosta, eivätkä
+  päällekkäiset kerrokset (silta ja alikulku) sekoitu
+- Pelaajat figuureina katsomissuunnan mukaan, savut, tulet, välähdykset,
+  lentävät kranaatit, näkölinjat ja laukaukset
+- Kamerana vapaa kierto, valitun pelaajan seuraaminen tai pelaajan silmin
+- Ylhäältä katsottaessa katot leikataan pois. Muokkaus tehdään 2D-näkymässä
+
+### Muokkaus ja tallennus
+
+- Kumoa ja tee uudelleen (Ctrl+Z / Ctrl+Y), 200 askelta
+- Zoom (100–800 %) ja panorointi
+- Kartta-annotaatiot: teksti, nuoli, alue ja kynä kuudella värillä,
+  valinnaisesti näkyvissä vain tiettynä aikavälinä
+- Projektit selaimen localStorageen sekä vienti ja tuonti JSON-tiedostoina
+- Oikean ottelun demon tuonti vertailuksi (ks. alla)
 
 ## Käynnistys
+
+Tarvitaan Node.js 20 tai uudempi.
 
 ```bash
 npm install
@@ -155,7 +154,39 @@ npm run maps   # hakee tutkakuvat public/maps/-kansioon (kerran)
 npm run dev
 ```
 
-Sovellus aukeaa osoitteessa http://localhost:5173.
+Sovellus aukeaa osoitteessa http://localhost:5173. Tuotantoversio syntyy
+komennolla `npm run build`.
+
+## Käyttö
+
+1. Valitse kartta sivupalkista.
+2. Paina **+ CT** tai **+ T** ja klikkaa karttaa sijoittaaksesi pelaajan.
+3. Reittitilassa jokainen klikkaus lisää reittipisteen. Oikea klikkaus
+   poistaa viimeisimmän pisteen ja **Esc** palauttaa valintatilaan.
+   Reittipistettä voi raahata, tyhjästä kohdasta raahaaminen panoroi ja
+   hiiren rulla zoomaa.
+4. Valitse pelaajan ase, taitotaso ja panssari sekä kullekin reittivälille
+   liikkumistapa. Reittipisteille voi asettaa odotusajan.
+   - **Katsomissuunta:** raahaa valitun pisteen vieressä olevaa valkoista
+     kahvaa. Täytetty kahva on käsin asetettu, ontto automaattinen
+     (tulosuunta). ✕ palauttaa automaattisen suunnan.
+   - **Lähtöehto:** pisteen rivin "lähtö"-valikosta valitaan, milloin pelaaja
+     jatkaa: heti, kellonaikana, kun toinen pelaaja saapuu tai kun heitto
+     laskeutuu. Odotus toimii silloin viiveenä liipaisusta.
+   - **Laske reitti:** paina nappia ja klikkaa määränpää.
+5. Lisää heitto utility-napista (Savu, Molotov, Flash, HE) ja klikkaa
+   kohde.
+   - **Nopein reitti + heitto** (oletus): sovellus etsii aikaisimman
+     heittopaikan ja reitittää pelaajan sinne.
+   - **Manuaali:** heitto lähtee valitusta reittipisteestä. Rastita
+     "Kimmoheitto", jos kranaatin pitää kimmota seinistä; silloin klikkaus
+     antaa heittosuunnan.
+6. Paina ▶ aikajanalta. Liukusäätimellä voi kelata mihin tahansa hetkeen.
+7. Lue tulokset: **Kohtaamiset**-lista kertoo, kuka näki ensin ja kuka
+   todennäköisesti voittaa, **Flashit**-lista ketkä kukin flash sokaisi, ja
+   aikajanan merkit näyttävät kohtaamiset ja tapot.
+8. **3D**-nappi avaa 3D-näkymän. Kameratila valitaan vierestä.
+9. **Merkinnät**-osiosta valitaan piirtotyökalu ja väri.
 
 ## Testit
 
@@ -163,182 +194,139 @@ Sovellus aukeaa osoitteessa http://localhost:5173.
 npm test
 ```
 
-Vitest-testit kattavat aikataulutuksen ja katsomissuunnan (`src/sim.test.ts`),
-synkronointiliipaisimet ketjuineen ja kehineen (`src/sync.test.ts`),
-kumoamishistorian (`src/history.test.ts`), kartta-annotaatiot
-(`src/annotations.test.ts`) sekä sytyttimet, sokaisun ja molotovit
-(`src/utility.test.ts`) 3D-näkymän apufunktiot (`src/scene3d.test.ts`) nav-verkon korkeudet (`src/navHeight.test.ts`), säteenseuranta (`src/bvh.test.ts`), 3D-näkölinjat (`src/sight3d.test.ts`) nav-verkosta päätelty geometria (`src/navGeometry.test.ts`) kaksintaistelumalli (`src/duel.test.ts`) ja kierroksen ratkaisu kaatumisineen (`src/round.test.ts`)
-sekä reitinhaun, näkölinjat, näkökartiot ja epäsymmetriset kohtaamiset
-(`src/pathfind.test.ts`).
+89 Vitest-testiä kattavat muun muassa:
 
-## Käyttö
+- aikataulutuksen, katsomissuunnan ja liipaisimet (`sim`, `sync`)
+- reitinhaun, näkölinjat, näkökartiot ja kohtaamiset (`pathfind`)
+- heitot, sokaisun ja molotovit (`utility`)
+- nav-verkon korkeudet, nav-verkosta päätellyn geometrian, säteenseurannan
+  ja 3D-näkölinjat (`navHeight`, `navGeometry`, `bvh`, `sight3d`, `scene3d`)
+- kaksintaistelut ja kierroksen ratkaisun kaatumisineen (`duel`, `round`)
+- kumoamishistorian ja annotaatiot (`history`, `annotations`)
 
-1. Valitse kartta sivupalkista.
-2. Paina **+ CT** tai **+ T** ja klikkaa karttaa sijoittaaksesi pelaajan.
-3. Pelaajan sijoittamisen jälkeen reittitila on päällä: jokainen klikkaus
-   lisää reittipisteen. Oikea klikkaus poistaa viimeisimmän pisteen ja
-   **Esc** palauttaa valintatilaan. Olemassa olevan reittipisteen voi myös
-   **raahata** hiirellä uuteen paikkaan (valinta- tai reittitilassa).
-   Tyhjästä kohdasta raahaaminen panoroi karttaa (pelkkä klikkaus lisää
-   pisteen kuten ennenkin), ja hiiren rulla zoomaa. Virheen voi perua
-   **Ctrl+Z**:lla ja palauttaa **Ctrl+Y**:llä.
-4. Valitse pelaajan ase (määrää maksiminopeuden) ja kullekin reittivälille
-   liikkumistapa (juoksu, kävely tai kyykky) sivupalkin reittilistasta.
-   Reittipisteille voi lisäksi asettaa odotusajan (esim. kulman pito).
-   - **Katsomissuunta:** valitun reittipisteen vieressä on valkoinen kahva.
-     Raahaa sitä kääntääksesi suunnan, johon pelaaja katsoo seistessään
-     pisteessä. Täytetty kahva = käsin asetettu, ontto = automaattinen
-     (tulosuunta). Sivupalkin ✕ palauttaa automaattisen suunnan.
-   - **Lähtöehto (synkronointi):** reittipisteen rivin "lähtö"-valikosta
-     valitaan, milloin pelaaja jatkaa pisteestä: heti, kellonaikana, kun
-     toinen pelaaja saapuu pisteeseensä tai kun heitto laskeutuu. Odotus
-     muuttuu tällöin viiveeksi liipaisusta. Rivillä näkyy liipaisu- ja
-     lähtöhetki; myöhässä saapuva pelaaja jatkaa suoraan.
-   - **Laske reitti:** manuaalisen piirron sijaan voit painaa "Laske reitti" ja
-     klikata määränpään; reitti viimeisestä pisteestä sinne lasketaan
-     automaattisesti seiniä kiertäen (A*-haku seinämaskin päällä).
-   - **Merkinnät:** sivupalkin Merkinnät-osiosta valitaan työkalu (Teksti,
-     Nuoli, Alue, Kynä) ja väri, ja piirretään kartalle: teksti klikkaamalla,
-     muut raahaamalla. Tekstiä muokataan listassa. Valintatilassa merkintää
-     voi siirtää raahaamalla, ja värinapista vaihtuu valitun merkinnän väri.
-     "näkyy … – … s" rajaa merkinnän aikavälille (tyhjä = aina).
-   - **3D-näkymä:** Kartta-osion **3D**-napista. Kameratila valitaan vierestä:
-     vapaa kamera (vasen hiiri kääntää, oikea siirtää, rulla zoomaa), valitun
-     seuraaminen tai valitun silmin. Aikajana toimii kuten 2D:ssä.
-5. Lisää heitto painamalla utility-nappia (Savu/Molotov/Flash/HE) ja klikkaamalla
-   kartalta. Heittotapa-valikossa on kaksi vaihtoehtoa, ja heiton poistat pisteen
-   rivin ✕-napista.
-   - **Nopein reitti + heitto** (oletus): klikkaa vain kohde. Sovellus etsii
-     todellisen juoksumatkan mukaan aikaisimman pisteen, josta utility päätyy
-     perille – tarvittaessa myös suoralta reitiltä poikkeavan sivuaskeleen
-     päästä – ja reitittää pelaajan sinne. Heittää nykypaikalta jos kranaatti
-     yltää (suora tai seinän ohi kimpoava). Yhdellä klikkauksella syntyy koko
-     ajoitussimulaatio. Kimmoheitto voi laskeutua hieman kohteen ohi
-     (toleranssin sisällä); suora heitto osuu tarkasti.
-   - **Manuaali:** heitto lähtee valitsemastasi reittipisteestä (oletuksena
-     viimeisestä) klikattuun kohteeseen. Rastita "Kimmoheitto" ja valitse voima,
-     jos haluat kranaatin kimpoavan seinistä – silloin klikkaus antaa
-     heittosuunnan.
-6. Paina ▶ aikajanalta – pelaajat liikkuvat reittejään pitkin. Liukusäätimellä
-   voi kelata mihin tahansa kierroksen hetkeen.
+## Rakenne
 
-### Navigointiverkko (laatikot, portaat, hypyt)
+| Tiedosto | Tehtävä |
+| --- | --- |
+| `src/App.tsx` | Sovelluksen tila, sivupalkki ja laskennan kytkentä |
+| `src/components/` | 2D-kartta (`MapCanvas`), 3D-näkymä (`Map3D`), aikajana ja liipaisineditori |
+| `src/sim.ts`, `src/sync.ts` | Liike, aikataulu, heittojen ajoitus ja liipaisimet |
+| `src/pathfind.ts`, `src/nav.ts` | Reitinhaku seinämaskilla ja nav-verkolla |
+| `src/utility.ts`, `src/bounce.ts` | Heittojen säännöt ja kimmoheiton fysiikka |
+| `src/vision.ts` | Näkölinjat, näkökentät, kohtaamiset ja sokaisut |
+| `src/navHeight.ts`, `src/navGeometry.ts` | Korkeudet ja esteet nav-verkosta |
+| `src/bvh.ts`, `src/sight3d.ts` | Säteenseuranta ja 3D-näkölinjat |
+| `src/duel.ts`, `src/round.ts` | Kaksintaistelut ja kierroksen ratkaisu kaatumisineen |
+| `tools/` | Tutkakuvien haku sekä nav-verkon, geometrian ja demojen muunnos (Python) |
+
+## Lisätiedot
+
+### Navigointiverkko
 
 Tutkakuvan pikselimaski ei tiedä, onko este hypättävä laatikko vai seinä.
-CS2:n oma navigointiverkko (.nav) tietää: se kuvaa kävelykelpoiset alueet
+CS2:n oma navigointiverkko tietää: se kuvaa kävelykelpoiset alueet
 korkeuksineen ja yhteydet vain sieltä, missä kulku on mahdollista. Sovellus
-lataa verkon automaattisesti tiedostosta `public/navs/<kartta>.json`, jos se
-on olemassa (mukana valmiiksi viidelle kartalle), ja käyttää sitä
-reititykseen; muuten reititys tehdään pikselimaskilla. Tila näkyy
+lataa verkon tiedostosta `public/navs/<kartta>.json`, jos se on olemassa, ja
+käyttää sitä reititykseen, korkeuksiin ja 3D-näkölinjoihin. Tila näkyy
 sivupalkin Kartta-osiossa.
 
-Uuden kartan verkko tuotetaan awpy-kirjastolla:
+Uuden kartan verkko tuotetaan awpy 2.x -kirjastolla (ei 3.x):
 
 ```bash
-pip install awpy
+pip install "awpy<3"
 awpy get navs                        # lataa jäsennetyt verkot ~/.awpy/navs/
 python tools/nav2json.py --all       # muuntaa ne public/navs/-kansioon
 ```
 
 Rajoitteet: hyppyjen aikasakko (~0,6 s) vaikuttaa reittivalintaan mutta ei
-vielä näytettyyn ajoitukseen; Nuke odottaa kerrosten z-käsittelyä ja Cachelle
-awpy ei (vielä) tarjoa verkkoa – ne käyttävät pikselimaskia.
+näytettyyn ajoitukseen. Nukelle ja Cachelle awpy ei tarjoa verkkoa, joten ne
+käyttävät pikselimaskia ja 2D-näkölinjoja.
 
-### 3D-näkölinjat
+### 3D-näkölinjat ja karttageometria
 
-Näkölinjat, kohtaamiset ja flashien sokaisut lasketaan 3D:nä silmästä
-silmään. Esteet tulevat jommastakummasta lähteestä:
+Esteet tulevat jommastakummasta lähteestä:
 
 1. **Arvio nav-verkosta (oletus, toimii heti).** Lattiat ovat nav-alueet
    korkeuksineen. Seinä syntyy nav-verkon reunalle siihen kohtaan, jossa
    tutkakuvan seinämaski näyttää seinää. Korkeampi alue reunan takana on
-   koroke tai laatikko (este sen pinnan tasolle), ja matalampi alue on reunus
-   (alas näkee). Ikkunoita ja matalia seiniä nav-verkko ei tunne, joten ne
-   ovat seiniä. Tulos on arvio, jota ei ole verrattu pelin oikeaan
-   geometriaan.
-2. **Oikea karttageometria (valinnainen),** ks. alla.
+   koroke tai laatikko, ja matalampi alue on reunus, jonka yli näkee alas.
+   Ikkunoita ja matalia seiniä nav-verkko ei tunne, joten ne ovat seiniä.
+   Tulos on arvio, jota ei ole verrattu pelin oikeaan geometriaan.
+2. **Oikea karttageometria (valinnainen).** Kun kartan törmäysgeometria on
+   haettu, näkölinjat lasketaan sitä vasten, ja myös ikkunat ja kaiteet
+   vaikuttavat. 3D-näkymä piirtää silloin kartan oikean geometrian.
 
-Kun kartan törmäysgeometria (kolmioverkko) on haettu, näkölinjat,
-kohtaamiset ja flashien sokaisut lasketaan 3D:nä silmästä silmään oikeaa
-geometriaa vasten: korkeuserot, laatikot, ikkunat ja kaiteet vaikuttavat
-siihen, kuka näkee kenet. Pelaajien korkeudet tulevat nav-verkosta.
-3D-näkymä piirtää tällöin kartan oikean geometrian ja leikkaa katot pois
-ylhäältä katsottaessa. Ilman geometriaa käytetään tutkakuvan seinämaskia.
-
-awpy 2.x:n valmiiden kolmioverkkojen latauspalvelin vastaa nykyään 403, joten
-geometria puretaan omasta CS2-asennuksesta. Tarvitaan awpy 2.x (`pip install
-"awpy<3"`) ja Source 2 Viewerin komentorivityökalu (ValveResourceFormat,
-`Source2Viewer-CLI.exe`):
-
-```bash
-python tools/vphys2tri.py --cs2 "<Steam-kirjasto>/steamapps/common/Counter-Strike Global Offensive" --cli "<polku>/Source2Viewer-CLI.exe"
-npm run tris           # rajaa ne public/tris/-kansioon (tools/tri2bin.py)
-```
-
-Ilman CS2-asennusta pelkät karttojen arkistot (`game/csgo/maps/de_*.vpk`)
-voi hakea Steamista [DepotDownloaderilla](https://github.com/SteamRE/DepotDownloader)
-omalla Steam-tunnuksella (CS2 on ilmainen). Tiedostolista on valmiina:
+Geometria puretaan pelin karttatiedostoista. Tarvitaan awpy 2.x ja Source 2
+Viewerin komentorivityökalu (ValveResourceFormat, `Source2Viewer-CLI.exe`).
+CS2:ta ei tarvitse asentaa: pelkät karttojen arkistot voi hakea Steamista
+[DepotDownloaderilla](https://github.com/SteamRE/DepotDownloader) omalla
+Steam-tunnuksella (CS2 on ilmainen). Tiedostolista on valmiina:
 
 ```bash
 DepotDownloader -app 730 -os windows -filelist tools/cs2-maps-filelist.txt -dir C:/cs2-maps -username <steam-tunnus> -remember-password
 python tools/vphys2tri.py --cs2 C:/cs2-maps --cli "<polku>/Source2Viewer-CLI.exe"
-npm run tris
+npm run tris           # rajaa geometrian public/tris/-kansioon
 ```
 
-Jos awpy:n lataus joskus taas toimii, `awpy get tris` korvaa
-`vphys2tri.py`-vaiheen.
+Jos CS2 on asennettu, `--cs2`-polkuna käy suoraan
+`<Steam-kirjasto>/steamapps/common/Counter-Strike Global Offensive`.
+awpy:n valmiiden kolmioverkkojen latauspalvelin vastaa nykyään 403; jos se
+taas toimii, `awpy get tris` korvaa `vphys2tri.py`-vaiheen.
 
-Tila näkyy Kartta-osiossa, ja 3D-näkölinjat voi kytkeä pois vertailua
-varten. Säteenseuranta käyttää omaa BVH-puuta (`src/bvh.ts`).
+Kirjautuminen koskee vain sitä, joka hakee geometrian. Sovelluksen käyttäjä
+ei tarvitse Steam-tunnusta. 3D-näkölinjat voi kytkeä pois Kartta-osiosta
+vertailua varten.
+
+### Kaksintaistelumalli
+
+Kumpikin pelaaja alkaa ampua, kun on nähnyt vastustajan ja reagoinut
+(tavallinen taso keskimäärin 0,25 s, taitava 0,2 s, aloittelija 0,33 s).
+Laukauksia tulee aseen tulinopeuden mukaan. Osuman todennäköisyys laskee
+etäisyyden, liikkeen ja pitkän sarjan rekyylin myötä, ja osa osumista menee
+päähän. Vahinko lasketaan kohteen panssarin mukaan: kypärä suojaa päätä ja
+liivi vartaloa. Esimerkiksi AK-47 tappaa yhdellä pääosumalla kypärän läpi,
+M4A4 ei, ja AWP tappaa osumalla vartaloon. Veitsellä ei ammuta.
+
+Kohtaaminen, jossa pelaaja kaatui, lasketaan täydellä pituudellaan, ja
+kaatuminen katkaisee hänen muut kohtaamisensa. Aseiden arvot ovat
+likiarvoja, ja malli on suunnittelun apu, ei tarkka pelisimulaatio. HE:n
+vahinkoa ei vielä mallinneta.
 
 ### Demon tuonti
 
 CS2:n `.dem`-tiedostot ovat Source 2 -protobuf-muotoa, joita ei jäsennetä
-selaimessa. Muunna demo ensin JSONiksi mukana tulevalla työkalulla:
+selaimessa. Muunna demo ensin JSONiksi:
 
 ```bash
 pip install demoparser2
 python tools/dem2json.py ottelu.dem -o kierros.json --round 1 --hz 8
 ```
 
-Tuo syntynyt JSON sovelluksen **Tuo demo** -napista. Sovellus vaihtaa kartan
-demon mukaiseksi ja piirtää pelaajat neliöinä (jälkiviivalla) aikajanan
-mukaan. Demoa ei tallenneta projektin mukana – se pidetään muistissa ja
-tuodaan tarvittaessa uudelleen. Nopea kokeilu onnistuu tiedostolla
-[public/sample-demo.json](public/sample-demo.json) (synteettinen Mirage-esimerkki).
+Tuo syntynyt JSON **Tuo demo** -napista. Sovellus vaihtaa kartan demon
+mukaiseksi ja piirtää pelaajat neliöinä jälkiviivoineen. Demoa ei tallenneta
+projektiin. Nopea kokeilu onnistuu tiedostolla
+[public/sample-demo.json](public/sample-demo.json) (synteettinen
+Mirage-esimerkki).
 
-Koordinaatit muunnetaan pelin maailmayksiköistä tutkakuvan pikseleiksi kartan
-overview-datalla (posX/posY/scale), joten pelaajat osuvat oikeille paikoille.
+### Mallien tarkkuus
 
-Ajoitukset lasketaan pelin oikeista nopeuksista ja karttojen todellisesta
-mittakaavasta (overview-datan scale, yksikköä/pikseli). Kiihdytystä tai
-porrasnousuja ei mallinneta, joten ajat ovat hieman optimistisia mutta hyvin
-lähellä pelin todellisia. Aikajanan pituus on vähintään 115 s eli
-CS2-kierroksen pituus.
-
-Näkyvyysanalyysi perustuu tutkakuvan läpinäkyvyyteen: pelattava alue on
-kuvassa peittävää ja seinät läpinäkyviä, joten alfakanavasta saadaan
-seinämaski näkölinjojen laskentaan. Maski ei tunne korkeuseroja (boostit,
-parvekkeet, ikkunat), joten tulos on pohjapiirroksen mukainen likiarvo.
-Kohtaamisvälit lasketaan 0,25 s:n näyttein.
-
-Reittien automaattilaskenta käyttää samaa seinämaskia: A*-haku tehdään
-karkealla ruudukolla (seiniä levennetään pelaajan levyisellä marginaalilla),
-minkä jälkeen polku yksinkertaistetaan näkölinjoilla muutamaksi
-reittipisteeksi. Se etsii lyhimmän pohjatason reitin – ei huomioi korkeuseroja
-eikä "mieluisinta" kulkulinjaa. Sijoita pelaaja kävelykelpoiselle alueelle,
-jotta laskenta lähtee puhtaasti liikkeelle.
-
-Kimmoheitto käyttää samaa seinämaskia törmäyksiin. Kyseessä on ylhäältä
-kuvattu 2D-malli, joka jättää korkeuden huomiotta: se ei tunne matalia
-esteitä (joiden yli oikea kranaatti lentää) eikä kattojen yli kaartuvia
-lineuppeja. Malli vastaa lattiatasolla kulkevia heittoja, jotka kimpoavat
-täyskorkeista seinistä – esimerkiksi flashien kulmakimmokkeita käytävissä.
-Ilmalento ja maarullaus on niputettu yhdeksi vaimenevaksi liu'uksi.
-
-Heiton fysiikka on kalibroitu pelin arvoihin: lähtönopeus ~750 u/s (CS:n
-kranaatin heittonopeus), ja kitka on säädetty niin, että täysheiton kokonais­
-kantama on ~840 yksikköä (~2,1 s lentoaika) – realistinen vahva heitto.
+- **Ajoitus:** pelin nopeudet ja karttojen mittakaava (overview-datan
+  scale). Kiihdytystä ja porrasnousuja ei mallinneta, joten ajat ovat hieman
+  optimistisia.
+- **Seinämaski:** tutkakuvan alfakanavasta. Sitä käytetään kartoilla ilman
+  nav-verkkoa sekä nav-arvion seinien sijoittamiseen.
+- **Kohtaamiset:** näytteet 0,25 s:n välein, ja siirtymähetket tarkennetaan
+  noin 1 ms:n tarkkuuteen.
+- **Kimmoheitto:** ylhäältä kuvattu 2D-malli. Se ei tunne matalia esteitä
+  eikä kattojen yli kaartuvia lineuppeja, ja ilmalento ja maarullaus on
+  niputettu yhdeksi vaimenevaksi liu'uksi. Lähtönopeus on ~750 u/s ja
+  täysheiton kantama ~840 yksikköä.
+- **Flash:** sokaisun raja-arvot (katsekulma ≤ 53° täysi, ≤ 72° 80 %,
+  ≤ 101° puolet, selin 10 %; täysi teho 300 yksikköön, ei vaikutusta 2000
+  yksikön jälkeen) perustuvat yhteisön mittauksiin, ja osittainen sokaisu
+  lasketaan analyysissä täydeksi.
+- **Näkökenttäkartiot** 2D-kartalla lasketaan vielä seinämaskista, vaikka
+  kohtaamiset lasketaan 3D:nä.
 
 ## Huomioita
 
@@ -346,18 +334,10 @@ Tutkakuvat on purettu pelin tiedostoista ja ne ovat Valve Corporationin
 omaisuutta, joten ne eivät ole mukana repossa. `npm run maps` hakee ne
 lähteestä [MurkyYT/cs2-map-icons](https://github.com/MurkyYT/cs2-map-icons).
 Myös `public/navs/`-kansion navigointiverkot (muunnettu awpy-kirjaston
-aineistosta), haettava karttageometria (`public/tris/`, ei repossa) ja karttojen mittakaavatiedot ovat peräisin pelin datasta.
-Projekti ei ole Valven tukema eikä siihen sidoksissa, ja se on tarkoitettu
-henkilökohtaiseen käyttöön. Kuvakaappauksessa näkyvä karttakuva on Valven
-omaisuutta.
+aineistosta), haettava karttageometria (`public/tris/`, ei repossa) ja
+karttojen mittakaavatiedot ovat peräisin pelin datasta. Projekti ei ole
+Valven tukema eikä siihen sidoksissa, ja se on tarkoitettu henkilökohtaiseen
+käyttöön. Kuvakaappauksessa näkyvä karttakuva on Valven omaisuutta.
 
-Utilitymalli on likiarvo. Flashin sokaisun raja-arvot (katsekulma ≤ 53° täysi,
-≤ 72° 80 %, ≤ 101° puolet, selin 10 %; täysi teho 300 yksikköön, ei vaikutusta
-2000 yksikön jälkeen) perustuvat yhteisön mittauksiin, ja osittainen sokaisu
-lasketaan analyysissä täydeksi. HE:n vahinkoa ei vielä mallinneta.
-
-Uusi kartta lisätään lataamalla tutkakuva `public/maps/`-kansioon, lisäämällä
-se tiedostoon `tools/fetch-maps.mjs` ja sen mittakaavatiedot tiedostoon
-`src/maps.ts`.
-
-Jatkokehitysideat on kirjattu tiedostoon [SUUNNITELMA.md](SUUNNITELMA.md).
+Uusi kartta lisätään lisäämällä tutkakuvan lähde tiedostoon
+`tools/fetch-maps.mjs` ja kartan mittakaavatiedot tiedostoon `src/maps.ts`.
