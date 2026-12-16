@@ -18,6 +18,7 @@ import { NavHeightIndex, buildNavHeightIndex, navHeightAt, navMaxZNear, playerHe
 import { MapDef, Player, Team } from '../types';
 import { ResolvedUtility } from '../utility';
 import { Contact } from '../vision';
+import type { ShotLine } from '../duel';
 
 export type CameraMode = 'orbit' | 'follow' | 'eyes';
 
@@ -36,6 +37,10 @@ interface Props {
   navGraph: NavGraph | null;
   /** Kartan törmäysgeometria (float32, 9 lukua/kolmio, maailmayksiköt); null = ei haettu. */
   triangles: Float32Array | null;
+  /** Kaksintaistelujen laukaukset nykyhetkellä. */
+  shots: ShotLine[];
+  /** Kaksintaistelumallin mukaan kaatuneet pelaajat. */
+  killed: Set<string>;
 }
 
 const TEAM_COLOR: Record<Team, string> = { CT: '#5aa2e8', T: '#e8b34b' };
@@ -308,6 +313,8 @@ export default function Map3D(props: Props) {
     };
     const utilObjs = new Map<string, UtilityObjects>();
     const contactLines: THREE.Line[] = [];
+    const tracers: THREE.Line[] = [];
+    const flashes: THREE.Mesh[] = [];
     const dynamic = new THREE.Group();
     scene.add(dynamic);
 
@@ -401,6 +408,11 @@ export default function Map3D(props: Props) {
         footYByName.set(pl.name, fy);
         fig.group.position.set(s.x, fy, s.y);
         fig.group.rotation.y = facingToRotationY(s.facing);
+        // kaatunut (kaksintaistelumallin arvio): figuuri makaa harmaana
+        const dead = p.killed.has(pl.id);
+        fig.group.rotation.z = dead ? Math.PI / 2 : 0;
+        if (dead) fig.group.position.y += capsuleR;
+        fig.body.color.set(dead ? '#6b7385' : TEAM_COLOR[pl.team]);
         // nimet ja tekstit pysyvät pystyssä kierrosta riippumatta (spritet)
         fig.ring.visible = pl.id === p.selectedId;
         const blind = p.blinded[pl.id] ?? 0;
@@ -523,6 +535,48 @@ export default function Map3D(props: Props) {
         line.visible = true;
       });
       for (let i = p.contacts.length; i < contactLines.length; i++) contactLines[i].visible = false;
+
+      // laukaukset: luotiviiva silmien korkeudelta kohteen rintaan + suuliekki
+      p.shots.forEach((sh, i) => {
+        let line = tracers[i];
+        if (!line) {
+          line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ transparent: true }));
+          line.geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(6), 3));
+          line.renderOrder = 5;
+          tracers.push(line);
+          dynamic.add(line);
+          const flash = new THREE.Mesh(
+            new THREE.SphereGeometry(u(6), 10, 8),
+            new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.95 }),
+          );
+          flashes.push(flash);
+          dynamic.add(flash);
+        }
+        const ay = (footY.get(sh.shooterId) ?? 0) + u(EYE_HEIGHT_UNITS - 6);
+        const by = (footY.get(sh.targetId) ?? 0) + u(sh.hit === 'head' ? EYE_HEIGHT_UNITS : 44);
+        const dx = sh.bx - sh.ax;
+        const dz = sh.by - sh.ay;
+        const len = Math.hypot(dx, dz) || 1;
+        // ohilaukaus menee kohteen ohi sivulta ja jatkuu hieman pidemmälle
+        const side = sh.hit === 'miss' ? u(26) : 0;
+        const ex = sh.bx + (-dz / len) * side + (sh.hit === 'miss' ? (dx / len) * u(120) : 0);
+        const ez = sh.by + (dx / len) * side + (sh.hit === 'miss' ? (dz / len) * u(120) : 0);
+        const pos = line.geometry.getAttribute('position') as THREE.BufferAttribute;
+        pos.setXYZ(0, sh.ax + (dx / len) * u(30), ay, sh.ay + (dz / len) * u(30));
+        pos.setXYZ(1, ex, by, ez);
+        pos.needsUpdate = true;
+        line.geometry.computeBoundingSphere();
+        const mat = line.material as THREE.LineBasicMaterial;
+        mat.color.set(sh.hit === 'miss' ? '#ffffff' : sh.hit === 'head' ? '#ff5a5a' : TEAM_COLOR[sh.team]);
+        mat.opacity = sh.hit === 'miss' ? 0.45 : 1;
+        line.visible = true;
+        flashes[i].position.set(sh.ax + (dx / len) * u(30), ay, sh.ay + (dz / len) * u(30));
+        flashes[i].visible = true;
+      });
+      for (let i = p.shots.length; i < tracers.length; i++) {
+        tracers[i].visible = false;
+        flashes[i].visible = false;
+      }
     }
 
     // kamera: vapaa kierto, valitun seuraaminen tai pelaajan silmin

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ShotLine } from '../duel';
 import { FOOTSTEP_AUDIBLE_UNITS, UTILITIES, stateAt, waypointFacing } from '../sim';
 import { ResolvedUtility } from '../utility';
 import { bouncePositionAt } from '../bounce';
@@ -44,6 +45,10 @@ interface Props {
   utilities: ResolvedUtility[];
   /** Sokaistujen pelaajien jäljellä oleva sokaisu sekunteina. */
   blinded: Record<string, number>;
+  /** Kaksintaistelujen laukaukset nykyhetkellä. */
+  shots: ShotLine[];
+  /** Kaksintaistelumallin mukaan kaatuneet pelaajat (id:t). */
+  killed: Set<string>;
   /** Kartta-annotaatiot ja valittu annotaatio. */
   annotations: Annotation[];
   selectedAnnotationId: string | null;
@@ -179,7 +184,7 @@ function clampView(map: MapDef, v: View): View {
   };
 }
 
-export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadius, selectedWpIndex, mapImage, contacts, fovCones, demoPlayers, utilities, blinded, annotations, selectedAnnotationId, annotationColor, onAnnotationCreate, onAnnotationMove, onMapClick, onMapRightClick, onWaypointMove, onWaypointAim }: Props) {
+export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadius, selectedWpIndex, mapImage, contacts, fovCones, demoPlayers, utilities, blinded, shots, killed, annotations, selectedAnnotationId, annotationColor, onAnnotationCreate, onAnnotationMove, onMapClick, onMapRightClick, onWaypointMove, onWaypointAim }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -670,6 +675,53 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
         ctx.strokeText(label, pos.x, pos.y + r + px(10));
         ctx.fillText(label, pos.x, pos.y + r + px(10));
       }
+
+      // kaatunut (kaksintaistelumallin arvio): risti pelaajan päälle
+      if (killed.has(p.id)) {
+        ctx.save();
+        ctx.strokeStyle = '#ff5a5a';
+        ctx.lineWidth = px(3);
+        ctx.beginPath();
+        ctx.moveTo(pos.x - r, pos.y - r);
+        ctx.lineTo(pos.x + r, pos.y + r);
+        ctx.moveTo(pos.x + r, pos.y - r);
+        ctx.lineTo(pos.x - r, pos.y + r);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // laukaukset: luotiviiva ampujasta kohteeseen, suuliekki ampujan kohdalla
+    for (const sh of shots) {
+      const color = TEAM_COLOR[sh.team];
+      const dx = sh.bx - sh.ax;
+      const dy = sh.by - sh.ay;
+      const len = Math.hypot(dx, dy) || 1;
+      // ohilaukaus menee hieman sivuun
+      const miss = sh.hit === 'miss' ? px(10) : 0;
+      const ex = sh.bx + (-dy / len) * miss;
+      const ey = sh.by + (dx / len) * miss;
+      ctx.save();
+      ctx.strokeStyle = sh.hit === 'miss' ? 'rgba(255,255,255,0.45)' : color;
+      ctx.lineWidth = px(sh.hit === 'head' ? 3 : 2);
+      ctx.setLineDash(sh.hit === 'miss' ? [px(4), px(4)] : []);
+      ctx.beginPath();
+      ctx.moveTo(sh.ax, sh.ay);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#ffd27a';
+      ctx.shadowColor = '#ffb347';
+      ctx.shadowBlur = px(8);
+      ctx.beginPath();
+      ctx.arc(sh.ax + (dx / len) * px(9), sh.ay + (dy / len) * px(9), px(4), 0, Math.PI * 2);
+      ctx.fill();
+      if (sh.hit === 'head') {
+        ctx.font = `700 ${px(11)}px system-ui, sans-serif`;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText('HS', sh.bx, sh.by - px(16));
+      }
+      ctx.restore();
     }
 
     // demopelaajat (tuodusta ottelusta): neliö + jälkiviiva erottamaan reiteistä
@@ -701,7 +753,7 @@ export function MapCanvas({ map, players, selectedId, time, mode, showSoundRadiu
     }
 
     ctx.restore();
-  }, [map, players, selectedId, time, size, scale, ox, oy, dpr, mapImage, showSoundRadius, selectedWpIndex, contacts, fovCones, demoPlayers, dragPos, aimDrag, mode, utilities, blinded, annotations, selectedAnnotationId, draft, annDrag]);
+  }, [map, players, selectedId, time, size, scale, ox, oy, dpr, mapImage, showSoundRadius, selectedWpIndex, contacts, fovCones, demoPlayers, dragPos, aimDrag, mode, utilities, blinded, shots, killed, annotations, selectedAnnotationId, draft, annDrag]);
 
   function toMapCoords(e: { clientX: number; clientY: number }): { x: number; y: number } {
     const rect = canvasRef.current!.getBoundingClientRect();

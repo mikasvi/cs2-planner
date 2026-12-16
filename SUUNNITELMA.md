@@ -129,8 +129,11 @@ Kun tämä toimii luotettavasti, uudet ominaisuudet on helpompi lisätä.
 - [ ] Varmista 3D-näkölinjat oikealla geometrialla (näkymättömät clip-seinät?) ja
       vertaa nav-arviota siihen
 - [ ] Näkökenttäkartiot (2D-kartta) 3D-geometriasta
-- [ ] 3D vaihe 4: kaksintaistelumalli (reaktioaika, tulinopeus, tarkkuus) ja
-      ampumisen visualisointi
+- [x] **v0.28:** 3D vaihe 4 – kaksintaistelumalli (reaktioaika, tulinopeus,
+      panssari, pääosumat, etäisyys, rekyyli, liike) ja laukaukset 2D/3D:ssä;
+      kaatunut ei ammu muissa kohtaamisissa
+- [ ] Kaatunut pelaaja pysähtyy kartalla (simulaatio katkeaa kuolemaan)
+- [ ] Kaksintaistelun asetukset (reaktioaika, tarkkuus, panssari) käyttöliittymään
 - [ ] HE:n vahinko etäisyyden ja panssarin mukaan
 - [ ] Yhteistyötila (usea käyttäjä suunnittelee samanaikaisesti; vaatii
       backendin)

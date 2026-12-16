@@ -596,3 +596,38 @@ select {
   justify-content: center;
   color: #8b93a7;
 }
+
+/* v0.28: kaksintaistelut */
+.duel-outcome {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: #c9cfdb;
+}
+
+.duel-bar {
+  display: inline-flex;
+  width: 48px;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.duel-bar > span {
+  display: block;
+  height: 100%;
+}
+
+.kill-mark {
+  position: absolute;
+  top: -11px;
+  transform: translateX(-50%);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: auto;
+  text-shadow: 0 0 3px #0d0f14;
+}

@@ -4,15 +4,18 @@
 awpy:n valmiiden kolmioverkkojen latauspalvelin ei enää vastaa (403), joten
 geometria puretaan suoraan pelin kartta-arkistoista:
 
+  0. (Ilman CS2-asennusta) DepotDownloader hakee Steamista vain karttojen
+     arkistot, ks. tools/cs2-maps-filelist.txt ja README.
   1. Source 2 Viewer -komentorivityökalu (ValveResourceFormat,
      Source2Viewer-CLI.exe) purkaa kartan törmäysmallin
-     maps/<kartta>/world_physics.vmdl_c tekstimuotoiseksi .vphys-tiedostoksi.
+     (maps/<kartta>/world_physics*) tekstimuotoiseksi .vphys-tiedostoksi.
   2. awpy 2.x:n VphysParser muuntaa sen .tri-tiedostoksi ~/.awpy/tris/.
   3. `npm run tris` (tools/tri2bin.py) rajaa ne sovellukseen public/tris/.
 
 Käyttö:
     python tools/vphys2tri.py --cs2 "D:/SteamLibrary/steamapps/common/Counter-Strike Global Offensive" \\
         --cli "C:/tools/Source2Viewer-CLI.exe"
+    python tools/vphys2tri.py --cs2 C:/cs2-maps --cli C:/tools/Source2Viewer-CLI.exe   # DepotDownloaderin kansio
     python tools/vphys2tri.py --vphys-dir purettu/     # jo puretut .vphys-tiedostot
 
 Purettu geometria on Valven omaisuutta: se jää paikalliselle koneelle eikä
@@ -45,14 +48,16 @@ def extract(cli: Path, cs2: Path, game_map: str, work: Path) -> Path | None:
         print(f"{game_map}: arkistoa ei löydy ({vpk})", file=sys.stderr)
         return None
     out_dir = work / game_map
+    # --vpk_filepath vertaa polun alkuun: purkaa sekä world_physics.vmdl_c:n että .vphys_c:n
     cmd = [
         str(cli), "-i", str(vpk), "-o", str(out_dir), "-d",
-        "--vpk_filepath", f"maps/{game_map}/world_physics.vmdl_c",
+        "--vpk_filepath", f"maps/{game_map}/world_physics",
     ]
     res = subprocess.run(cmd, capture_output=True, text=True)
     found = sorted(out_dir.rglob("*.vphys"))
     if not found:
-        print(f"{game_map}: .vphys-tiedostoa ei syntynyt (koodi {res.returncode})\n{res.stdout[-800:]}{res.stderr[-800:]}",
+        print(f"{game_map}: .vphys-tiedostoa ei syntynyt (koodi {res.returncode})\n{res.stdout[-800:]}{res.stderr[-800:]}\n"
+              f"Arkiston tiedostot näkee komennolla: \"{cli}\" -i \"{vpk}\" --vpk_list",
               file=sys.stderr)
         return None
     return found[0]

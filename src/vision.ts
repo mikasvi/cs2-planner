@@ -367,6 +367,8 @@ export function contactsAt(
 }
 
 export interface ContactInterval {
+  ctId: string;
+  tId: string;
   ctName: string;
   tName: string;
   /** Näköyhteyden alku ja loppu (sekunteja). */
@@ -446,7 +448,10 @@ export function contactIntervals(
         const s = sample(time);
         if (s.los && !open) {
           const start = time === 0 ? 0 : refineRise(tt => sample(tt).los, prevTime, time);
-          open = { ctName: c.name, tName: t.name, start, end: duration, ctSeesAt: null, tSeesAt: null };
+          open = {
+            ctId: c.id, tId: t.id, ctName: c.name, tName: t.name,
+            start, end: duration, ctSeesAt: null, tSeesAt: null,
+          };
         }
         if (open) {
           // ensimmäinen havainto kummallekin: edellisen näytteen (tai välin alun) ja tämän väliltä

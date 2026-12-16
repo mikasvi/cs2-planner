@@ -23,6 +23,10 @@ Finnish.
   figures, volumetric smokes, fire and flashes; orbit, follow and
   first-person camera. Floor heights, stairs and stacked levels come from
   the nav mesh (barycentric interpolation, layer-aware lookup).
+- **Duel model:** seeded Monte Carlo per contact (reaction time, fire
+  rate, armor penetration, headshots, range, spray and movement
+  inaccuracy); kills cut a player's other contacts, resolved to a fixed
+  point; shots rendered as tracers in 2D and 3D
 - **3D line of sight:** contacts and flashes are ray-traced eye to eye
   through a custom BVH, against occluders inferred from the nav mesh
   (floors, walls gated by the radar mask, boxes, ledges) or optional real
@@ -111,6 +115,14 @@ simulointiin ylhäältä päin nähtävällä kartalla.
   - molotov sammuu savuun, savuun heitetty molotov ei syty, ja yli 2 s
     lentävä molotov räjähtää ilmassa ilman tulta
   - varoitus, jos reitti kulkee palavan molotovin läpi
+- Kaksintaistelumalli: jokaiselle kohtaamiselle arvioitu voittaja,
+  voittotodennäköisyys ja tappoaika. Malli huomioi reaktioajan, aseen
+  tulinopeuden ja vahingon panssarin kanssa, pääosumat, etäisyyden,
+  rekyylin ja sen, liikkuuko ampuja (juokseva ampuu epätarkasti). Laukaukset
+  näkyvät luotiviivoina ja suuliekkeinä 2D- ja 3D-näkymässä, tapot ristinä
+  kartalla ja merkkinä aikajanalla. Kaatunut pelaaja ei ammu muissa
+  kohtaamisissa, mutta hänen reittinsä jatkuu kartalla. Aseiden arvot ovat
+  likiarvoja, ja malli on suunnittelun apu, ei tarkka pelisimulaatio
 - 3D-näkymä (prototyyppi, Three.js): tutkakuva lattiana, seinät nostettuna
   seinämaskista, pelaajat figuureina katsomissuunnan mukaan, savut, tulet,
   välähdykset ja lentävät kranaatit sekä näkölinjat. Kamerana vapaa kierto,
@@ -145,7 +157,7 @@ Vitest-testit kattavat aikataulutuksen ja katsomissuunnan (`src/sim.test.ts`),
 synkronointiliipaisimet ketjuineen ja kehineen (`src/sync.test.ts`),
 kumoamishistorian (`src/history.test.ts`), kartta-annotaatiot
 (`src/annotations.test.ts`) sekä sytyttimet, sokaisun ja molotovit
-(`src/utility.test.ts`) 3D-näkymän apufunktiot (`src/scene3d.test.ts`) nav-verkon korkeudet (`src/navHeight.test.ts`), säteenseuranta (`src/bvh.test.ts`), 3D-näkölinjat (`src/sight3d.test.ts`) ja nav-verkosta päätelty geometria (`src/navGeometry.test.ts`)
+(`src/utility.test.ts`) 3D-näkymän apufunktiot (`src/scene3d.test.ts`) nav-verkon korkeudet (`src/navHeight.test.ts`), säteenseuranta (`src/bvh.test.ts`), 3D-näkölinjat (`src/sight3d.test.ts`) nav-verkosta päätelty geometria (`src/navGeometry.test.ts`) ja kaksintaistelumalli (`src/duel.test.ts`)
 sekä reitinhaun, näkölinjat, näkökartiot ja epäsymmetriset kohtaamiset
 (`src/pathfind.test.ts`).
 
@@ -253,8 +265,18 @@ python tools/vphys2tri.py --cs2 "<Steam-kirjasto>/steamapps/common/Counter-Strik
 npm run tris           # rajaa ne public/tris/-kansioon (tools/tri2bin.py)
 ```
 
-Jos awpy:n lataus joskus taas toimii, `awpy get tris` korvaa ensimmäisen
-komennon.
+Ilman CS2-asennusta pelkät karttojen arkistot (`game/csgo/maps/de_*.vpk`)
+voi hakea Steamista [DepotDownloaderilla](https://github.com/SteamRE/DepotDownloader)
+omalla Steam-tunnuksella (CS2 on ilmainen). Tiedostolista on valmiina:
+
+```bash
+DepotDownloader -app 730 -os windows -filelist tools/cs2-maps-filelist.txt -dir C:/cs2-maps -username <steam-tunnus> -remember-password
+python tools/vphys2tri.py --cs2 C:/cs2-maps --cli "<polku>/Source2Viewer-CLI.exe"
+npm run tris
+```
+
+Jos awpy:n lataus joskus taas toimii, `awpy get tris` korvaa
+`vphys2tri.py`-vaiheen.
 
 Tila näkyy Kartta-osiossa, ja 3D-näkölinjat voi kytkeä pois vertailua
 varten. Säteenseuranta käyttää omaa BVH-puuta (`src/bvh.ts`).

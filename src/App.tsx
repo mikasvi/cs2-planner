@@ -46,6 +46,7 @@ import {
 } from './pathfind';
 import { NavGraph, areaAt, buildNavGraph, navDistanceField, navPathPoints } from './nav';
 import { buildBvh } from './bvh';
+import { describeDuel, duelsFor, killedAt, shotLinesAt } from './duel';
 import { buildNavGeometry } from './navGeometry';
 import { buildNavHeightIndex } from './navHeight';
 import { createSight3D, loadTriangles } from './sight3d';
@@ -322,6 +323,29 @@ export default function App() {
     if (!showVision || !mapVision) return [];
     return contactIntervals(simPlayers, map, mapVision.mask, duration, undefined, sight);
   }, [simPlayers, map, mapVision, duration, showVision, sight]);
+
+  /** Kaksintaistelut kohtaamisittain (sama järjestys kuin kohtaamisvälit). */
+  const duels = useMemo(() => duelsFor(simPlayers, contactIvs, map.unitsPerPixel), [simPlayers, contactIvs, map]);
+  const duelByContact = useMemo(() => {
+    const m = new Map<string, (typeof duels)[number]>();
+    for (const d of duels) m.set(`${d.ctId}|${d.tId}|${d.start}`, d);
+    return m;
+  }, [duels]);
+  /** Laukaukset ja kaatuneet nykyhetkellä. */
+  const shotLines = useMemo(() => shotLinesAt(duels, simPlayers, time, map.unitsPerPixel), [duels, simPlayers, time, map]);
+  const killed = useMemo(() => killedAt(duels, time), [duels, time]);
+  /** Tappomerkit aikajanalle. */
+  const kills = useMemo(
+    () =>
+      duels
+        .filter(d => d.winner && d.killTime !== null)
+        .map(d => ({
+          time: d.killTime!,
+          team: d.winner!,
+          label: `${d.winner === 'CT' ? d.ctName : d.tName} → ${d.winner === 'CT' ? d.tName : d.ctName} · ${describeDuel(d)}`,
+        })),
+    [duels],
+  );
 
   /** Navigointiruudukko reittihaulle (rakennetaan kerran per kartta). */
   const navGrid = useMemo<NavGrid | null>(() => {
@@ -1555,6 +1579,23 @@ export default function App() {
                     <div className="contact-outcome" style={{ color: contactColor(iv) }}>
                       {describeContact(iv)}
                     </div>
+                    {(() => {
+                      const d = duelByContact.get(`${iv.ctId}|${iv.tId}|${iv.start}`);
+                      if (!d) return null;
+                      return (
+                        <div
+                          className="duel-outcome"
+                          title={`Arvio ${Math.round(d.pCt * 100)} % CT · ${Math.round(d.pT * 100)} % T · ${Math.round(d.pNone * 100)} % ei tappoa`}
+                        >
+                          <span className="duel-bar">
+                            <span style={{ width: `${d.pCt * 100}%`, background: '#5aa2e8' }} />
+                            <span style={{ width: `${d.pNone * 100}%`, background: '#3a4150' }} />
+                            <span style={{ width: `${d.pT * 100}%`, background: '#e8b34b' }} />
+                          </span>
+                          {describeDuel(d)}
+                        </div>
+                      );
+                    })()}
                   </li>
                 ))}
                 {contactIvs.length > 15 && (
@@ -1580,6 +1621,8 @@ export default function App() {
               cameraMode={cameraMode}
               navGraph={navGraph}
               triangles={geometry?.tris ?? null}
+              shots={shotLines}
+              killed={killed}
             />
           </Suspense>
         ) : (
@@ -1588,6 +1631,8 @@ export default function App() {
             players={simPlayers}
             utilities={utilities}
             blinded={blinded}
+            shots={shotLines}
+            killed={killed}
             annotations={annotations}
             selectedAnnotationId={selectedAnnId}
             annotationColor={annColor}
@@ -1623,6 +1668,7 @@ export default function App() {
         playing={playing}
         rate={rate}
         contacts={contactIvs}
+        kills={kills}
         onTimeChange={t => setTime(t)}
         onPlayToggle={() => setPlaying(p => !p)}
         onReset={() => {

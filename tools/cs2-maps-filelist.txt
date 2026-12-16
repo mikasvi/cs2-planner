@@ -1,0 +1,1 @@
+regex:game[\\/]csgo[\\/]maps[\\/]de_(mirage|dust2|inferno|ancient|anubis)\.vpk$

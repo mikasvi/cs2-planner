@@ -13,13 +13,15 @@ interface Props {
   playing: boolean;
   rate: number;
   contacts: ContactInterval[];
+  /** Kaksintaistelumallin arvioimat tapot. */
+  kills: { time: number; team: 'CT' | 'T'; label: string }[];
   onTimeChange: (t: number) => void;
   onPlayToggle: () => void;
   onReset: () => void;
   onRateChange: (r: number) => void;
 }
 
-export function Timeline({ time, duration, playing, rate, contacts, onTimeChange, onPlayToggle, onReset, onRateChange }: Props) {
+export function Timeline({ time, duration, playing, rate, contacts, kills, onTimeChange, onPlayToggle, onReset, onRateChange }: Props) {
   return (
     <div className="timeline">
       <button className="btn btn-play" onClick={onPlayToggle} title={playing ? 'Pysäytä' : 'Toista'}>
@@ -41,6 +43,16 @@ export function Timeline({ time, duration, playing, rate, contacts, onTimeChange
                 width: `${Math.max(0.4, ((iv.end - iv.start) / duration) * 100)}%`,
               }}
             />
+          ))}
+          {kills.map((k, i) => (
+            <div
+              key={`k${i}`}
+              className="kill-mark"
+              title={`${k.time.toFixed(2)} s · ${k.label}`}
+              style={{ left: `${(k.time / duration) * 100}%`, color: k.team === 'CT' ? '#5aa2e8' : '#e8b34b' }}
+            >
+              ✕
+            </div>
           ))}
         </div>
         <input
